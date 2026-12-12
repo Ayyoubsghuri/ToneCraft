@@ -11,6 +11,15 @@ npm run build     # type-check + production build into dist/
 
 **Deploy to Vercel:** import the repo. `vercel.json` already sets the Vite framework, `npm run build` and `dist/`.
 
+### Desktop app (installable)
+
+ToneCraft is an installable Progressive Web App:
+- **Install:** in Chrome or Edge on Windows, macOS, Linux or ChromeOS, click **⤓ Install app** in the top bar (or the install icon in the address bar). It opens in its own window with a Start-menu / Dock icon.
+- **No Windows title bar:** the app uses *Window Controls Overlay*, so ToneCraft's own top bar is the window header. Drag it to move the window; the minimize, maximize and close buttons sit in its right corner.
+- **Works offline:** a service worker caches the app. Since all processing is local, the installed studio runs without a connection.
+- **Updates:** every Vercel deploy reaches installed apps automatically on their next launch.
+- **Mobile:** on Android (Chrome) use *Install app*; on iOS use Safari → Share → *Add to Home Screen*.
+
 ## What's real, and where it runs
 
 Every feature does actual signal processing. Nothing is simulated.
@@ -62,6 +71,7 @@ Adding any of these would require a backend (to hold API keys) and uploading the
 ## Project layout
 
 ```
+public/manifest.webmanifest, sw.js        Installable app manifest (Window Controls Overlay) + offline service worker
 public/worklets/tonecraft-processors.js   AudioWorklets: dynamic-band (de-esser, harshness) + true-peak limiter
 src/audio/params.ts                       Session parameters, defaults, presets
 src/audio/graph.ts                        Shared real-time/offline processing graph

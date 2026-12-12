@@ -5,6 +5,7 @@ import { smartSettings } from './audio/smart';
 import { dsp } from './audio/workerClient';
 import { Switch, fmtTime, useMediaQuery, useRaf } from './ui/controls';
 import { ExportDialog } from './ui/ExportDialog';
+import { useInstallPrompt } from './ui/install';
 import { Meters } from './ui/Meters';
 import {
   DynamicsPanel,
@@ -63,6 +64,7 @@ export default function App() {
   const [notes, setNotes] = useState<PanelProps['notes']>({});
   const mobile = useMediaQuery('(max-width: 900px)');
   const timeRef = useRef<HTMLSpanElement>(null);
+  const install = useInstallPrompt();
 
   useEffect(() => {
     engine.setParams(params);
@@ -278,6 +280,11 @@ export default function App() {
                 Level match
               </label>
             </>
+          )}
+          {install && (
+            <button className="btn ghost install" onClick={install} title="Install ToneCraft as a desktop app — works offline, opens in its own window">
+              ⤓ {mobile ? 'Install' : 'Install app'}
+            </button>
           )}
           <button className="btn primary" onClick={() => setShowExport(true)} disabled={!hasAudio}>
             Export
