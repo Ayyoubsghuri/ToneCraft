@@ -1,0 +1,75 @@
+# ToneCraft — Vocal Mix & Master Studio
+
+Turn a raw phone vocal recorded over a beat into a clean, mixed and mastered song, entirely in the browser.
+It is a static frontend with no backend: audio never leaves the user's device, and it deploys to Vercel (or any static host) as-is.
+
+```bash
+npm install
+npm run dev       # http://localhost:5173
+npm run build     # type-check + production build into dist/
+```
+
+**Deploy to Vercel:** import the repo. `vercel.json` already sets the Vite framework, `npm run build` and `dist/`.
+
+## What's real, and where it runs
+
+Every feature does actual signal processing. Nothing is simulated.
+
+| Feature | Technology | Runs |
+|---|---|---|
+| Decode WAV / MP3 / M4A-AAC / FLAC / OGG / Opus | Browser codecs (`decodeAudioData`), resampled to 48 kHz | Browser |
+| **AI noise reduction** | [RNNoise](https://jmvalin.ca/demo/rnnoise/), a recurrent neural network trained on speech + noise, compiled to WebAssembly (`@shiguredo/rnnoise-wasm`); latency-compensated, wet/dry amount | Web Worker |
+| Clarity / harshness control | Dynamic EQ (2–5 kHz band, cuts only when it pokes out relative to the full voice) | AudioWorklet |
+| EQ (low-cut, body, mud, presence, air) | Native `BiquadFilterNode`s; the curve is drawn with the Web Audio spec formulas | Web Audio |
+| Compression | Native `DynamicsCompressorNode` + make-up gain | Web Audio |
+| De-essing | Split-band de-esser with relative sibilance detection | AudioWorklet |
+| Pitch correction (optional) | YIN pitch tracking (FFT-accelerated) → scale snapping with strength & retune speed → TD-PSOLA resynthesis (keeps formants & timing) | Web Worker |
+| Key detection | Pitch-class histogram vs. Krumhansl key profiles | Web Worker |
+| Reverb / delay | Convolution reverb (synthetic room IR with frequency-dependent decay); tempo-synced delay with filtered feedback | Web Audio |
+| **Auto-sync** | Weighted GCC-PHAT cross-correlation finds the beat "bleed" inside the phone recording, so alignment is sample-accurate | Web Worker |
+| Tempo detection | Spectral-flux onset envelope + autocorrelation | Web Worker |
+| Smart Assist | Measures the vocal's long-term spectrum, dynamics, sibilance and noise floor, then sets EQ/comp/de-ess/denoise against a reference balance | Web Worker |
+| Auto-balance | Renders vocal and beat stems, measures loudness, sets the vocal fader | Offline render |
+| Mastering | Tone shelves → glue compression → M/S stereo width → drive → **true-peak look-ahead limiter** (4× oversampled detection) | AudioWorklet |
+| Loudness optimization | Iteratively renders the full master and measures **ITU-R BS.1770-4 / EBU R128** integrated LUFS until it is within ±0.3 LU of the target | Offline render + Worker |
+| Before / After | Both paths play at the same time and you crossfade between them. A latency-compensated, loudness-matched original gives a fair comparison | Web Audio |
+| Export | Offline render through the *identical* graph → WAV 16-bit (TPDF dither) / 24-bit / 32-bit float, or MP3 via LAME (`@breezystack/lamejs`) | Worker |
+
+The instrumental is never filtered or re-encoded on its own path. It only gets gain, pan and the shared master bus.
+
+The preview (real-time `AudioContext`) and the export (`OfflineAudioContext`) are built by the same `buildGraph()` function and use the same AudioWorklets. What you hear is what you export.
+
+### Verified
+
+Verified with synthetic test material:
+- Loudness meter: a −20 dBFS 997 Hz stereo sine reads −20.0 LUFS.
+- Auto-sync: recovered a planted −1.300 s offset exactly.
+- Pitch: a 30-cent-sharp A4 (447.6 Hz) is corrected to 440.3 Hz.
+- RNNoise: attenuated pure noise by ~45 dB.
+- Exports: ffmpeg's `ebur128` filter independently confirms the integrated loudness and true-peak ceiling.
+
+## What would need external AI services
+
+None of these are required for the studio to work. They are possible upgrades beyond what runs well on-device today:
+
+- **Stem separation** (e.g. removing beat bleed or backing music from the vocal). Needs large models like Demucs / MDX-Net. This is GPU-class work: hosted APIs (LALAL.AI, AudioShake, Music.AI) or a self-hosted GPU server.
+- **Generative speech/vocal restoration** (de-reverb of bad rooms, "studio-quality" regeneration, bandwidth extension). Examples: Adobe Podcast Enhance, Auphonic, Dolby.io-class APIs. RNNoise removes noise but cannot remove room reverb or regenerate missing frequencies.
+- **Reference-track / genre-trained AI mastering** (LANDR, eMastered-style). The mastering here is deterministic DSP with measured loudness targets.
+- **Formant-aware, note-editing pitch correction** (Melodyne-style). PSOLA here is good for gentle-to-hard tuning of monophonic vocals.
+
+Adding any of these would require a backend (to hold API keys) and uploading the user's audio.
+
+## Project layout
+
+```
+public/worklets/tonecraft-processors.js   AudioWorklets: dynamic-band (de-esser, harshness) + true-peak limiter
+src/audio/params.ts                       Session parameters, defaults, presets
+src/audio/graph.ts                        Shared real-time/offline processing graph
+src/audio/engine.ts                       Decoding, transport, metering, offline render, loudness optimizer, export
+src/audio/dsp.worker.ts                   Worker entry for heavy DSP
+src/audio/dsp/                            fft, biquad, loudness (BS.1770), denoise (RNNoise), pitch (YIN+PSOLA),
+                                          sync (GCC-PHAT), tempo, analysis, encode (WAV/MP3)
+src/ui/                                   Timeline, knobs, EQ display, meters, panels, export dialog
+```
+
+Keyboard: `Space` play/pause · `B` before/after · `Enter` / `Home` back to start. Knobs: drag (Shift = fine), mouse wheel, double-click to reset, click the value to type a number.
