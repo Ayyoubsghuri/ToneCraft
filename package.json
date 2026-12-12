@@ -2,26 +2,110 @@
   "name": "tonecraft",
   "version": "1.0.0",
   "private": true,
-  "description": "ToneCraft — browser-based vocal mixing & mastering studio",
+  "description": "ToneCraft \u2014 browser-based vocal mixing & mastering studio",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "desktop": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win --x64",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:linux": "npm run build && electron-builder --linux"
   },
   "license": "MIT",
-  "dependencies": {
+  "devDependencies": {
     "@breezystack/lamejs": "^1.2.7",
     "@shiguredo/rnnoise-wasm": "^2025.1.5",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
-  },
-  "devDependencies": {
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.2"
-  }
+  },
+  "main": "electron/main.cjs",
+  "author": "ToneCraft",
+  "homepage": "https://github.com/Ayyoubsghuri/ToneCraft",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Ayyoubsghuri/ToneCraft.git"
+  },
+  "build": {
+    "appId": "app.tonecraft.studio",
+    "productName": "ToneCraft",
+    "copyright": "ToneCraft",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-portable.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ToneCraft"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.music",
+      "icon": "build/icon.png"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Audio",
+      "icon": "build/icon.png",
+      "maintainer": "ToneCraft",
+      "syncDesktopName": true
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Ayyoubsghuri",
+      "repo": "ToneCraft",
+      "releaseType": "release"
+    }
+  },
+  "desktopName": "tonecraft.desktop"
 }

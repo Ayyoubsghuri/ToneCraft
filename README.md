@@ -11,7 +11,23 @@ npm run build     # type-check + production build into dist/
 
 **Deploy to Vercel:** import the repo. `vercel.json` already sets the Vite framework, `npm run build` and `dist/`.
 
-### Desktop app (installable)
+### Standalone desktop app (Windows / macOS / Linux)
+
+`electron/main.cjs` wraps the same studio in Electron. The whole app is bundled inside the installer and served from a private `app://` scheme, so it **does not depend on Vercel or any server** and works fully offline.
+- **No title bar:** the window has no OS title bar. ToneCraft's top bar is the header (drag it to move the window) and the native minimize, maximize and close buttons sit in its corner.
+- **Releases:** pushing a tag such as `v1.0.0` runs `.github/workflows/desktop-release.yml`. It builds on real Windows, macOS and Linux machines and publishes a GitHub Release with:
+  - Windows installer and portable `.exe`
+  - macOS universal `.dmg`
+  - Linux `.AppImage` / `.deb`
+
+```bash
+npm run desktop      # run the desktop app locally
+npm run dist:win     # build installers locally (Windows builds need Windows or Wine)
+npm run dist:mac
+npm run dist:linux
+```
+
+### Installable web app (from the Vercel site)
 
 ToneCraft is an installable Progressive Web App:
 - **Install:** in Chrome or Edge on Windows, macOS, Linux or ChromeOS, click **⤓ Install app** in the top bar (or the install icon in the address bar). It opens in its own window with a Start-menu / Dock icon.

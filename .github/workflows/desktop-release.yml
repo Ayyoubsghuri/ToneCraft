@@ -1,0 +1,69 @@
+name: Desktop release
+
+# Builds the standalone ToneCraft desktop app (Windows, macOS, Linux) and publishes
+# the installers as a GitHub Release. Push a tag like v1.0.0 to release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Package desktop app
+        run: npx electron-builder --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tonecraft-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.AppImage
+            release/*.deb
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - run: ls -la artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}
+          name: ToneCraft ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}
+          target_commitish: ${{ github.sha }}
+          files: artifacts/*
+          body: |
+            ## ToneCraft desktop
+
+            The full vocal mixing & mastering studio as a standalone app. Runs completely offline — no website or account needed; your audio never leaves your computer.
+
+            | Platform | Download |
+            |---|---|
+            | **Windows** (installer) | `ToneCraft-*-win-x64.exe` |
+            | **Windows** (portable, no install) | `ToneCraft-*-portable.exe` |
+            | **macOS** (Intel + Apple Silicon) | `ToneCraft-*-mac-universal.dmg` |
+            | **Linux** | `.AppImage` or `.deb` |
+
+            The builds are not code-signed yet. On Windows, SmartScreen may warn: click **More info → Run anyway**. On macOS, right-click the app → **Open** the first time.

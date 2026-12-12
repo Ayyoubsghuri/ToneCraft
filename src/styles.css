@@ -293,25 +293,25 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
  * Window Controls Overlay: the OS title bar is removed and ToneCraft's own top bar becomes
  * the window header. The bar is draggable; the min/max/close buttons sit in the reserved area. */
 .btn.install { border-color: color-mix(in srgb, var(--lime) 40%, var(--line2)); color: var(--lime); }
-@media (display-mode: window-controls-overlay) {
-  .topbar {
-    -webkit-app-region: drag;
-    app-region: drag;
-    min-height: max(56px, env(titlebar-area-height, 0px));
-    padding-left: calc(env(titlebar-area-x, 0px) + 14px);
-    padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px);
-  }
-  .topbar button,
-  .topbar input,
-  .topbar select,
-  .topbar label,
-  .topbar .clock,
-  .topbar .ab {
-    -webkit-app-region: no-drag;
-    app-region: no-drag;
-  }
-  .topbar .taskbar span { right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px); }
+/* Set by main.tsx whenever navigator.windowControlsOverlay is visible: installed web app
+   (display_override: window-controls-overlay) and the Electron desktop app (titleBarOverlay). */
+html.wco .topbar {
+  -webkit-app-region: drag;
+  app-region: drag;
+  min-height: max(56px, env(titlebar-area-height, 0px));
+  padding-left: calc(env(titlebar-area-x, 0px) + 14px);
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px);
 }
+html.wco .topbar button,
+html.wco .topbar input,
+html.wco .topbar select,
+html.wco .topbar label,
+html.wco .topbar .clock,
+html.wco .topbar .ab {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+html.wco .topbar .taskbar span { right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px); }
 @media (display-mode: standalone) {
   .is-mobile .topbar { padding-top: max(10px, env(safe-area-inset-top)); }
 }
