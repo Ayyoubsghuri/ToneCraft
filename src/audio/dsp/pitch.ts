@@ -215,18 +215,25 @@ export function psola(x: Float32Array, fs: number, track: PitchTrack, semis: Flo
   return out;
 }
 
+export interface PitchResult {
+  audio: Float32Array;
+  hop: number;
+  f0: Float32Array; // detected Hz per frame (0 = unvoiced)
+  semis: Float32Array; // applied correction in semitones per frame
+}
+
 export function pitchCorrect(
   x: Float32Array,
   fs: number,
   opts: { key: number; scale: ScaleName; strength: number; speedMs: number },
   onProgress?: (p: number) => void,
-): Float32Array {
+): PitchResult {
   const track = trackPitch(x, fs, (p) => onProgress?.(p * 0.6));
   const semis = correctionCurve(track, fs, opts.key, opts.scale, opts.strength, opts.speedMs);
   onProgress?.(0.65);
-  const y = psola(x, fs, track, semis);
+  const audio = psola(x, fs, track, semis);
   onProgress?.(1);
-  return y;
+  return { audio, hop: track.hop, f0: track.f0, semis };
 }
 
 /** Median detected pitch and the key/scale estimate via pitch-class histogram (Krumhansl profiles). */

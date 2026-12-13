@@ -3,8 +3,9 @@
 // so it runs fully offline and does not depend on any website or server.
 // The OS title bar is removed: ToneCraft's own top bar is the window header and the
 // native minimize / maximize / close buttons are drawn over its corner (Window Controls Overlay).
+// Updates: new versions are fetched from GitHub Releases (the only network request the app makes).
 
-const { app, BrowserWindow, Menu, net, protocol, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, net, protocol, session, shell, systemPreferences } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -12,6 +13,7 @@ const SCHEME = 'app';
 const HOST = 'tonecraft';
 const DIST = path.join(__dirname, '..', 'dist');
 const TOPBAR = '#13151b';
+const RELEASES = 'https://github.com/Ayyoubsghuri/ToneCraft/releases/latest';
 
 protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } },
@@ -56,6 +58,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      preload: path.join(__dirname, 'preload.cjs'),
       spellcheck: false,
     },
   });
@@ -75,6 +78,66 @@ function createWindow() {
   return win;
 }
 
+// ---------------------------------------------------------------- microphone
+// Recording asks for the microphone only; camera, screen and other permissions stay denied.
+function setupPermissions() {
+  const ours = (wc) => !!wc && wc.getURL().startsWith(`${SCHEME}://${HOST}/`);
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (!ours(wc)) return callback(false);
+    if (permission === 'media') {
+      const types = details.mediaTypes || [];
+      const audioOnly = types.length > 0 && types.every((t) => t === 'audio');
+      if (!audioOnly) return callback(false);
+      if (process.platform === 'darwin') {
+        systemPreferences.askForMediaAccess('microphone').then(callback, () => callback(false));
+        return;
+      }
+      return callback(true);
+    }
+    callback(permission === 'clipboard-sanitized-write' || permission === 'fullscreen');
+  });
+  session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) => {
+    if (permission === 'media') return !!wc && ours(wc) && details.mediaType !== 'video';
+    return false;
+  });
+}
+
+// ---------------------------------------------------------------- auto-update
+let updateState = null;
+function sendUpdate(ev) {
+  updateState = ev;
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('tonecraft:update', ev);
+}
+
+function setupUpdates() {
+  ipcMain.on('tonecraft:version', (e) => (e.returnValue = app.getVersion()));
+  ipcMain.handle('tonecraft:update-state', () => updateState);
+  ipcMain.on('tonecraft:open-releases', () => shell.openExternal(RELEASES));
+  if (!app.isPackaged || process.env.TONECRAFT_NO_UPDATES) {
+    ipcMain.on('tonecraft:check-updates', () => {});
+    ipcMain.on('tonecraft:install-update', () => {});
+    return;
+  }
+  const { autoUpdater } = require('electron-updater');
+  // Self-updating needs a code-signed app on macOS and an installed (not portable) app on
+  // Windows; in those cases ToneCraft only tells the user and links to the download.
+  const manual = process.platform === 'darwin' || !!process.env.PORTABLE_EXECUTABLE_DIR;
+  autoUpdater.autoDownload = !manual;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.logger = null;
+  autoUpdater.on('checking-for-update', () => sendUpdate({ state: 'checking' }));
+  autoUpdater.on('update-not-available', () => sendUpdate({ state: 'none' }));
+  autoUpdater.on('update-available', (info) => sendUpdate({ state: manual ? 'manual' : 'downloading', version: info.version, percent: 0 }));
+  autoUpdater.on('download-progress', (p) => sendUpdate({ state: 'downloading', version: updateState && updateState.version, percent: p.percent }));
+  autoUpdater.on('update-downloaded', (info) => sendUpdate({ state: 'ready', version: info.version }));
+  autoUpdater.on('error', (err) => sendUpdate({ state: 'error', message: String((err && err.message) || err) }));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  ipcMain.on('tonecraft:check-updates', check);
+  ipcMain.on('tonecraft:install-update', () => autoUpdater.quitAndInstall(false, true));
+  setTimeout(check, 5000);
+  setInterval(check, 4 * 60 * 60 * 1000);
+}
+
 app.on('second-instance', () => {
   const [w] = BrowserWindow.getAllWindows();
   if (w) {
@@ -92,6 +155,8 @@ app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
   }
   serveDist();
+  setupPermissions();
+  setupUpdates();
   createWindow();
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
 });

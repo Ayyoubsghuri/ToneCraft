@@ -1,7 +1,9 @@
 name: Desktop release
 
 # Builds the standalone ToneCraft desktop app (Windows, macOS, Linux) and publishes
-# the installers as a GitHub Release. Push a tag like v1.0.0 to release.
+# the installers as a GitHub Release. Push a tag like v1.1.0, or run the workflow manually:
+# the release is then tagged with the version in package.json.
+# The latest*.yml + .blockmap files are what the desktop app's auto-updater reads.
 on:
   push:
     tags: ['v*']
@@ -36,13 +38,21 @@ jobs:
           path: |
             release/*.exe
             release/*.dmg
+            release/*.zip
             release/*.AppImage
             release/*.deb
+            release/*.blockmap
+            release/latest*.yml
 
   release:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: package.json
+      - id: ver
+        run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -50,8 +60,8 @@ jobs:
       - run: ls -la artifacts
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}
-          name: ToneCraft ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || steps.ver.outputs.tag }}
+          name: ToneCraft ${{ github.ref_type == 'tag' && github.ref_name || steps.ver.outputs.tag }}
           target_commitish: ${{ github.sha }}
           files: artifacts/*
           body: |
@@ -65,5 +75,9 @@ jobs:
             | **Windows** (portable, no install) | `ToneCraft-*-portable.exe` |
             | **macOS** (Intel + Apple Silicon) | `ToneCraft-*-mac-universal.dmg` |
             | **Linux** | `.AppImage` or `.deb` |
+
+            **New in this version:** record over the beat (latency-compensated), cut/trim/fade editing, loop, undo/redo, project save/open, noise gate, breath control, saturation, vocal doubler, master EQ, multiband compressor, reference-track A/B with tonal balance, pitch graph, and automatic updates.
+
+            Already installed? The Windows installer and Linux AppImage/deb versions update themselves from here; macOS and the portable .exe show a notice with a download link.
 
             The builds are not code-signed yet. On Windows, SmartScreen may warn: click **More info → Run anyway**. On macOS, right-click the app → **Open** the first time.

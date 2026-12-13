@@ -3,6 +3,7 @@ import type { EngineStatus, TrackInfo } from '../audio/engine';
 import { NOTE_NAMES, PRESETS, type SessionParams } from '../audio/params';
 import { Knob, Module, Select, fmtDb, fmtHz, fmtTime } from './controls';
 import { EqDisplay } from './EqDisplay';
+import { DoublerModule, GateModule, MasterEqModule, MultibandModule, PitchGraph, ReferencePanel, SaturationModule, type RecSettings } from './Studio';
 
 export type Section = Exclude<keyof SessionParams, 'offset' | 'bpm'>;
 export interface PanelProps {
@@ -10,6 +11,8 @@ export interface PanelProps {
   status: EngineStatus;
   upd: <K extends Section>(k: K, patch: Partial<SessionParams[K]>) => void;
   setP: (fn: (p: SessionParams) => SessionParams) => void;
+  rec: RecSettings;
+  setRec: (r: RecSettings) => void;
   actions: {
     load: (which: 'vocal' | 'beat', f: File) => void;
     remove: (which: 'vocal' | 'beat') => void;
@@ -19,6 +22,8 @@ export interface PanelProps {
     detectKey: () => void;
     optimize: () => void;
     preview: (which: 'vocal' | 'beat') => void;
+    record: () => void;
+    loadReference: (f: File) => void;
   };
   notes: { sync?: string; smart?: string[]; balance?: string; key?: string; master?: string };
 }
@@ -174,6 +179,12 @@ export function EnhancePanel({ p, upd, setP, status, actions, notes }: PanelProp
         </div>
         <p className="note muted">A recurrent neural network trained on speech separates voice from room noise, hiss, hum and fans — frame by frame, 48 kHz.</p>
       </Module>
+      <Module title="Breath control" accent="#8b90a0" right={<span className="tag">voice activity</span>}>
+        <div className="knob-row">
+          <Knob label="Reduce" value={p.enhance.breath} min={0} max={30} step={1} unit=" dB" format={(v) => (v < 0.5 ? 'Off' : `−${Math.round(v)} dB`)} defaultValue={0} onChange={(v) => upd('enhance', { breath: v })} />
+        </div>
+        <p className="note muted">Uses the neural network's voice-activity estimate to turn down breaths and mouth noise between words, with look-ahead so consonants stay intact.</p>
+      </Module>
       <Module title="Clarity / harshness" accent="#ffcf4a" right={<span className="tag">dynamic EQ</span>}>
         <div className="knob-row">
           <Knob label="Tame" value={p.enhance.harshAmount * 100} min={0} max={100} step={1} unit="%" defaultValue={40} onChange={(v) => upd('enhance', { harshAmount: v / 100 })} />
@@ -228,10 +239,12 @@ export function EqPanel({ p, upd }: PanelProps) {
   );
 }
 
-export function DynamicsPanel({ p, upd }: PanelProps) {
+export function DynamicsPanel(props: PanelProps) {
+  const { p, upd } = props;
   const c = p.comp;
   return (
     <>
+      <GateModule {...props} />
       <Module title="Compressor" on={c.enabled} onToggle={(v) => upd('comp', { enabled: v })} accent="#3ee6c4">
         <div className="knob-row">
           <Knob label="Threshold" value={c.threshold} min={-50} max={0} unit=" dB" defaultValue={-22} onChange={(v) => upd('comp', { threshold: v })} disabled={!c.enabled} />
@@ -256,6 +269,7 @@ export function DynamicsPanel({ p, upd }: PanelProps) {
 export function PitchPanel({ p, upd, status, actions, notes }: PanelProps) {
   const pc = p.pitch;
   return (
+    <>
     <Module title="Pitch correction" on={pc.enabled} onToggle={(v) => upd('pitch', { enabled: v })} accent="#9b7bff" right={<span className="tag">YIN + PSOLA</span>}>
       <div className="row wrap">
         <Select label="Key" value={pc.key} options={NOTE_NAMES.map((n, i) => ({ value: i, label: n }))} onChange={(v) => upd('pitch', { key: v })} />
@@ -280,10 +294,15 @@ export function PitchPanel({ p, upd, status, actions, notes }: PanelProps) {
       {notes.key && <p className="note">{notes.key}</p>}
       <p className="note muted">Optional. Tracks your pitch every 8 ms and gently moves each note toward the scale; fast retune gives the "auto-tune" effect.</p>
     </Module>
+    <Module title="Pitch graph" accent="#9b7bff" className="wide" right={<span className="hint">follows the playhead</span>}>
+      <PitchGraph p={p} status={status} />
+    </Module>
+    </>
   );
 }
 
-export function SpacePanel({ p, upd }: PanelProps) {
+export function FxPanel(props: PanelProps) {
+  const { p, upd } = props;
   const r = p.reverb;
   const d = p.delay;
   return (
@@ -318,6 +337,8 @@ export function SpacePanel({ p, upd }: PanelProps) {
           <Knob label="Tone" value={d.tone} min={1000} max={16000} log step={50} format={fmtHz} defaultValue={4500} onChange={(v) => upd('delay', { tone: v })} />
         </div>
       </Module>
+      <SaturationModule {...props} />
+      <DoublerModule {...props} />
     </>
   );
 }
@@ -330,7 +351,8 @@ const TARGETS = [
   { value: -23, label: 'Broadcast · −23 LUFS (EBU R128)' },
 ];
 
-export function MasterPanel({ p, upd, status, actions, notes }: PanelProps) {
+export function MasterPanel(props: PanelProps) {
+  const { p, upd, status, actions, notes } = props;
   const m = p.master;
   const r = status.processedReport;
   return (
@@ -347,8 +369,6 @@ export function MasterPanel({ p, upd, status, actions, notes }: PanelProps) {
           <Knob label="Ceiling" value={m.ceiling} min={-3} max={0} step={0.1} format={(v) => `${v.toFixed(1)} dBTP`} defaultValue={-1} onChange={(v) => upd('master', { ceiling: v })} disabled={!m.enabled} color="#ff5a6a" />
           <Knob label="Glue" value={m.glue * 100} min={0} max={100} step={1} unit="%" defaultValue={35} onChange={(v) => upd('master', { glue: v / 100 })} disabled={!m.enabled} />
           <Knob label="Width" value={m.width * 100} min={0} max={200} step={1} unit="%" defaultValue={110} onChange={(v) => upd('master', { width: v / 100 })} disabled={!m.enabled} color="#9b7bff" />
-          <Knob label="Low" value={m.lowTone} min={-6} max={6} bipolar defaultValue={0} format={fmtDb} onChange={(v) => upd('master', { lowTone: v })} disabled={!m.enabled} color="#ff9f5a" />
-          <Knob label="High" value={m.highTone} min={-6} max={6} bipolar defaultValue={0} format={fmtDb} onChange={(v) => upd('master', { highTone: v })} disabled={!m.enabled} color="#3ee6c4" />
         </div>
         {notes.master && <p className="note">{notes.master}</p>}
       </Module>
@@ -379,6 +399,9 @@ export function MasterPanel({ p, upd, status, actions, notes }: PanelProps) {
           Original mix: {lufs(status.originalReport?.integrated)} LUFS / {lufs(status.originalReport?.truePeak)} dBTP. Measured on a full offline render of the exact export chain.
         </p>
       </Module>
+      <MasterEqModule {...props} />
+      <MultibandModule {...props} />
+      <ReferencePanel {...props} />
     </>
   );
 }

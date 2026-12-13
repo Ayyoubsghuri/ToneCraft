@@ -17,7 +17,7 @@ export function Timeline({ status, params, onOffset, onToggleTrack, compact }: P
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [zoom, setZoom] = useState(1);
   const view = useRef({ start: 0, pps: 1, width: 1 });
-  const drag = useRef<null | { mode: 'clip' | 'seek'; x0: number; offset0: number; moved: boolean }>(null);
+  const drag = useRef<null | { mode: 'clip' | 'seek' | 'loop'; x0: number; offset0: number; moved: boolean; t0?: number }>(null);
   const [dragOffset, setDragOffset] = useState<number | null>(null);
   const RULER = 26;
   const LANE = compact ? 58 : 84;
@@ -131,6 +131,47 @@ export function Timeline({ status, params, onOffset, onToggleTrack, compact }: P
       }
     });
 
+    // clip edits (trim / cuts) on the vocal lane
+    const vy = RULER + GAP;
+    const e = params.edit;
+    if (status.vocal) {
+      const len = status.vocal.duration;
+      const shade = (a: number, b: number) => {
+        const x0 = X(vocalStart + a);
+        const x1 = X(vocalStart + b);
+        if (x1 < 0 || x0 > w) return;
+        ctx.fillStyle = 'rgba(10,11,14,0.62)';
+        ctx.fillRect(x0, vy, x1 - x0, LANE);
+        ctx.strokeStyle = 'rgba(255,90,106,0.5)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x0 + 0.5, vy + 0.5, Math.max(0, x1 - x0 - 1), LANE - 1);
+      };
+      if (e.trimStart > 0) shade(0, e.trimStart);
+      if (e.trimEnd > 0) shade(len - e.trimEnd, len);
+      e.cuts.forEach((c) => shade(c.start, c.end));
+    }
+    if (status.recording) {
+      ctx.strokeStyle = '#ff5a6a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(1, vy + 1, w - 2, LANE - 2);
+      ctx.fillStyle = '#ff5a6a';
+      ctx.font = '600 11px Inter, system-ui, sans-serif';
+      ctx.fillText('● RECORDING', 10, vy + 14);
+    }
+    // loop / selection region
+    const lp = status.loop;
+    if (lp.end - lp.start > 0.001) {
+      const x0 = X(lp.start);
+      const x1 = X(lp.end);
+      ctx.fillStyle = lp.on ? 'rgba(255,207,74,0.75)' : 'rgba(255,255,255,0.3)';
+      ctx.fillRect(x0, 0, x1 - x0, 4);
+      ctx.fillStyle = lp.on ? 'rgba(255,207,74,0.08)' : 'rgba(255,255,255,0.05)';
+      ctx.fillRect(x0, 0, x1 - x0, h);
+      ctx.fillStyle = lp.on ? 'rgba(255,207,74,0.7)' : 'rgba(255,255,255,0.25)';
+      ctx.fillRect(Math.round(x0), 0, 1, h);
+      ctx.fillRect(Math.round(x1), 0, 1, h);
+    }
+
     // playhead
     const pos = engine.position();
     const px = X(pos);
@@ -184,6 +225,10 @@ export function Timeline({ status, params, onOffset, onToggleTrack, compact }: P
     const t = timeAt(x);
     const li = laneAt(y);
     e.currentTarget.setPointerCapture(e.pointerId);
+    if (li === -1) {
+      drag.current = { mode: 'loop', x0: x, offset0: 0, moved: false, t0: t };
+      return;
+    }
     if (li === 0 && engine.peaks.rawVocal && status.beat) {
       const clipEnd = vocalStart + (status.vocal?.duration ?? 0);
       if (t >= vocalStart && t <= clipEnd) {
@@ -200,7 +245,10 @@ export function Timeline({ status, params, onOffset, onToggleTrack, compact }: P
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     if (Math.abs(x - d.x0) > 3) d.moved = true;
-    if (d.mode === 'clip' && d.moved) {
+    if (d.mode === 'loop' && d.moved) {
+      const t = timeAt(x);
+      engine.setLoop({ start: Math.max(0, Math.min(d.t0!, t)), end: Math.min(dur, Math.max(d.t0!, t)) });
+    } else if (d.mode === 'clip' && d.moved) {
       setDragOffset(Math.round((d.offset0 + (x - d.x0) / view.current.pps) * 1000) / 1000);
     } else if (d.mode === 'seek' && d.moved && !status.playing) {
       engine.seek(timeAt(x));
@@ -210,7 +258,9 @@ export function Timeline({ status, params, onOffset, onToggleTrack, compact }: P
     const d = drag.current;
     drag.current = null;
     if (!d) return;
-    if (d.mode === 'clip') {
+    if (d.mode === 'loop') {
+      if (!d.moved) engine.seek(timeAt(e.clientX - e.currentTarget.getBoundingClientRect().left));
+    } else if (d.mode === 'clip') {
       if (d.moved && dragOffset !== null) onOffset(dragOffset);
       else engine.seek(timeAt(e.clientX - e.currentTarget.getBoundingClientRect().left));
       setDragOffset(null);

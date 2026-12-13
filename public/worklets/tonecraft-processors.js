@@ -4,6 +4,8 @@
  *
  *  - dynamic-band : split-band de-esser and dynamic "harshness" (resonance) suppressor
  *  - tp-limiter   : look-ahead, true-peak-aware (4x oversampled detection) brickwall limiter
+ *  - gate         : downward expander / noise gate with hold and hysteresis
+ *  - recorder     : sample-accurate capture of the microphone input (lossless 32-bit float)
  */
 
 const dbToLin = (db) => Math.pow(10, db / 20);
@@ -243,5 +245,119 @@ class TruePeakLimiter extends AudioWorkletProcessor {
   }
 }
 
+// Downward expander / noise gate. Attenuates by up to `range` dB when the signal falls
+// below the threshold; 3 dB hysteresis and a 40 ms hold prevent chattering on word tails.
+class Gate extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    const o = options.processorOptions || {};
+    this.p = { enabled: false, threshold: -50, range: 18, attack: 2, release: 120, ...o.params };
+    this.report = !!o.report;
+    this.env = 0;
+    this.g = 1;
+    this.open = false;
+    this.hold = 0;
+    this.blocks = 0;
+    this.maxRed = 0;
+    this.port.onmessage = (e) => Object.assign(this.p, e.data);
+  }
+  process(inputs, outputs) {
+    const input = inputs[0];
+    const output = outputs[0];
+    if (!input || input.length === 0) {
+      for (const ch of output) ch.fill(0);
+      return true;
+    }
+    const len = input[0].length;
+    const p = this.p;
+    const thrOpen = dbToLin(p.threshold);
+    const thrClose = dbToLin(p.threshold - 3);
+    const floor = dbToLin(-p.range);
+    const envA = coef(0.5, sampleRate);
+    const envR = coef(20, sampleRate);
+    const atk = coef(p.attack, sampleRate);
+    const rel = coef(p.release, sampleRate);
+    const holdN = Math.round(0.04 * sampleRate);
+    let blockMax = 0;
+    for (let i = 0; i < len; i++) {
+      let x = 0;
+      for (let c = 0; c < input.length; c++) x = Math.max(x, Math.abs(input[c][i]));
+      this.env = x > this.env ? envA * this.env + (1 - envA) * x : envR * this.env + (1 - envR) * x;
+      if (this.env > thrOpen) {
+        this.open = true;
+        this.hold = holdN;
+      } else if (this.env < thrClose) {
+        if (this.hold > 0) this.hold--;
+        else this.open = false;
+      }
+      const target = !p.enabled || this.open ? 1 : floor;
+      this.g = target > this.g ? atk * this.g + (1 - atk) * target : rel * this.g + (1 - rel) * target;
+      const red = -linToDb(this.g);
+      if (red > blockMax) blockMax = red;
+      for (let c = 0; c < output.length; c++) output[c][i] = input[Math.min(c, input.length - 1)][i] * this.g;
+    }
+    if (this.report) {
+      this.maxRed = Math.max(this.maxRed, blockMax);
+      if (++this.blocks >= 12) {
+        this.port.postMessage({ gr: this.maxRed });
+        this.blocks = 0;
+        this.maxRed = 0;
+      }
+    }
+    return true;
+  }
+}
+
+// Records channel 0 of its input. Sends ~85 ms chunks to the main thread, stamped with the
+// context frame of their first sample so recordings can be placed with sample accuracy.
+class Recorder extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.recording = false;
+    this.chunk = new Float32Array(4096);
+    this.fill = 0;
+    this.chunkStart = 0;
+    this.port.onmessage = (e) => {
+      if (e.data.cmd === 'start') {
+        this.recording = true;
+        this.fill = 0;
+      } else if (e.data.cmd === 'stop') {
+        this.flush();
+        this.recording = false;
+        this.port.postMessage({ done: true });
+      }
+    };
+  }
+  flush() {
+    if (this.fill > 0) {
+      this.port.postMessage({ frame: this.chunkStart, data: this.chunk.slice(0, this.fill) });
+      this.fill = 0;
+    }
+  }
+  process(inputs, outputs) {
+    const ch = inputs[0] && inputs[0][0];
+    let peak = 0;
+    if (ch) {
+      for (let i = 0; i < ch.length; i++) peak = Math.max(peak, Math.abs(ch[i]));
+      if (this.recording) {
+        for (let i = 0; i < ch.length; i++) {
+          if (this.fill === 0) this.chunkStart = currentFrame + i;
+          this.chunk[this.fill++] = ch[i];
+          if (this.fill === this.chunk.length) this.flush();
+        }
+      }
+    }
+    this.peakAcc = Math.max(this.peakAcc || 0, peak);
+    if ((currentFrame / 128) % 8 === 0) {
+      this.port.postMessage({ peak: this.peakAcc });
+      this.peakAcc = 0;
+    }
+    for (const o of outputs[0]) o.fill(0);
+    return true;
+  }
+}
+
+registerProcessor('gate', Gate);
+registerProcessor('recorder', Recorder);
 registerProcessor('dynamic-band', DynamicBand);
 registerProcessor('tp-limiter', TruePeakLimiter);

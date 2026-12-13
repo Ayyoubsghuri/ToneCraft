@@ -12,6 +12,45 @@ export interface EnhanceParams {
   /** Dynamic resonance control: amount of automatic cut on harsh 2–5 kHz build-ups, 0..1. */
   harshAmount: number;
   harshFreq: number;
+  /** Breath control: dB of attenuation applied to non-voice frames (RNNoise voice-activity), 0 = off. */
+  breath: number;
+}
+
+export interface GateParams {
+  enabled: boolean;
+  threshold: number; // dBFS
+  range: number; // dB of attenuation when closed
+  attack: number; // ms
+  release: number; // ms
+}
+
+export interface SaturationParams {
+  drive: number; // 0..1
+  mix: number; // 0..1
+}
+
+export interface DoublerParams {
+  mix: number; // 0..1
+  spread: number; // 0..1 (delay/modulation depth)
+}
+
+export interface MultibandParams {
+  enabled: boolean;
+  lowX: number; // Hz crossover low/mid
+  highX: number; // Hz crossover mid/high
+  lowThr: number; // dBFS
+  midThr: number;
+  highThr: number;
+  ratio: number;
+}
+
+/** Non-destructive vocal clip edits (times in seconds of the vocal clip). */
+export interface EditParams {
+  trimStart: number;
+  trimEnd: number; // seconds removed from the end
+  fadeIn: number;
+  fadeOut: number;
+  cuts: { start: number; end: number }[];
 }
 
 export interface PitchParams {
@@ -81,6 +120,10 @@ export interface MasterParams {
   ceiling: number; // dBTP
   width: number; // 0..2 (1 = unchanged)
   lowTone: number; // dB low shelf @ 110 Hz
+  lowMidGain: number; // dB bell
+  lowMidFreq: number;
+  highMidGain: number; // dB bell
+  highMidFreq: number;
   highTone: number; // dB high shelf @ 9 kHz
   glue: number; // 0..1 bus compression amount
   /** Gain into the limiter, computed by the loudness optimizer. */
@@ -89,6 +132,11 @@ export interface MasterParams {
 
 export interface SessionParams {
   enhance: EnhanceParams;
+  gate: GateParams;
+  saturation: SaturationParams;
+  doubler: DoublerParams;
+  multiband: MultibandParams;
+  edit: EditParams;
   pitch: PitchParams;
   eq: EqParams;
   comp: CompParams;
@@ -104,7 +152,12 @@ export interface SessionParams {
 }
 
 export const DEFAULT_PARAMS: SessionParams = {
-  enhance: { denoise: true, denoiseAmount: 0.85, harshAmount: 0.4, harshFreq: 3200 },
+  enhance: { denoise: true, denoiseAmount: 0.85, harshAmount: 0.4, harshFreq: 3200, breath: 0 },
+  gate: { enabled: false, threshold: -50, range: 18, attack: 2, release: 120 },
+  saturation: { drive: 0.15, mix: 0.35 },
+  doubler: { mix: 0, spread: 0.5 },
+  multiband: { enabled: true, lowX: 180, highX: 4500, lowThr: -20, midThr: -18, highThr: -22, ratio: 2 },
+  edit: { trimStart: 0, trimEnd: 0, fadeIn: 0, fadeOut: 0, cuts: [] },
   pitch: { enabled: false, key: 0, scale: 'minor', strength: 0.7, speedMs: 60 },
   eq: {
     lowCut: 90,
@@ -123,7 +176,20 @@ export const DEFAULT_PARAMS: SessionParams = {
   delay: { mix: 0.08, division: '1/4', timeMs: 350, feedback: 0.3, tone: 4500 },
   vocal: { gain: 0, pan: 0, mute: false, solo: false },
   beat: { gain: -3, pan: 0, mute: false, solo: false },
-  master: { enabled: true, targetLufs: -14, ceiling: -1, width: 1.1, lowTone: 0.5, highTone: 1, glue: 0.35, drive: 0 },
+  master: {
+    enabled: true,
+    targetLufs: -14,
+    ceiling: -1,
+    width: 1.1,
+    lowTone: 0.5,
+    lowMidGain: 0,
+    lowMidFreq: 350,
+    highMidGain: 0,
+    highMidFreq: 2500,
+    highTone: 1,
+    glue: 0.35,
+    drive: 0,
+  },
   offset: 0,
   bpm: 120,
 };
@@ -154,7 +220,9 @@ export const PRESETS: Preset[] = [
         deess: { amount: 0.35 },
         reverb: { mix: 0.12, decay: 1.3 },
         delay: { mix: 0.04 },
-        enhance: { harshAmount: 0.25 },
+        enhance: { harshAmount: 0.25, breath: 3 },
+        saturation: { drive: 0.08, mix: 0.25 },
+        doubler: { mix: 0 },
       }),
   },
   {
@@ -167,7 +235,9 @@ export const PRESETS: Preset[] = [
         deess: { amount: 0.6 },
         reverb: { mix: 0.2, decay: 1.8, predelay: 30 },
         delay: { mix: 0.1, division: '1/8d' },
-        enhance: { harshAmount: 0.45 },
+        enhance: { harshAmount: 0.45, breath: 6 },
+        saturation: { drive: 0.2, mix: 0.35 },
+        doubler: { mix: 0.2 },
       }),
   },
   {
@@ -180,7 +250,9 @@ export const PRESETS: Preset[] = [
         deess: { amount: 0.55 },
         reverb: { mix: 0.07, decay: 0.9, predelay: 15 },
         delay: { mix: 0.06, division: '1/8' },
-        enhance: { harshAmount: 0.5 },
+        enhance: { harshAmount: 0.5, breath: 8 },
+        saturation: { drive: 0.3, mix: 0.4 },
+        doubler: { mix: 0.15 },
       }),
   },
   {
@@ -193,7 +265,9 @@ export const PRESETS: Preset[] = [
         deess: { amount: 0.65 },
         reverb: { mix: 0.26, decay: 2.4, predelay: 40, damping: 0.65 },
         delay: { mix: 0.12, division: '1/4' },
-        enhance: { harshAmount: 0.55 },
+        enhance: { harshAmount: 0.55, breath: 4 },
+        saturation: { drive: 0.12, mix: 0.3 },
+        doubler: { mix: 0.25 },
       }),
   },
 ];

@@ -91,6 +91,7 @@ export function Meters({ horizontal = false }: { horizontal?: boolean }) {
     if (grRef.current) {
       const g = engine.gr;
       const items: [string, number][] = [
+        ['Gate', g.gate],
         ['Comp', engine.compReduction()],
         ['De-ess', g.deess],
         ['Harsh', g.harsh],

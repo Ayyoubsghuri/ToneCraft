@@ -12,17 +12,20 @@ import {
   EnhancePanel,
   EqPanel,
   FilesPanel,
+  FxPanel,
   MasterPanel,
   MixPanel,
   PitchPanel,
-  SpacePanel,
   SyncPanel,
   type PanelProps,
   type Section,
 } from './ui/Panels';
+import { EditPanel, micError, RecordPanel, type RecSettings } from './ui/Studio';
 import { Timeline } from './ui/Timeline';
+import { UpdateBanner } from './ui/UpdateBanner';
 
 const STORE_KEY = 'tonecraft.params.v1';
+const REC_KEY = 'tonecraft.rec.v1';
 
 function loadParams(): SessionParams {
   try {
@@ -37,6 +40,7 @@ function loadParams(): SessionParams {
     }
     // per-file values never carry over between sessions
     out.offset = 0;
+    out.edit = DEFAULT_PARAMS.edit;
     out.master = { ...(out.master as object), drive: 0 };
     return out as unknown as SessionParams;
   } catch {
@@ -44,27 +48,111 @@ function loadParams(): SessionParams {
   }
 }
 
-type Tab = 'files' | 'mix' | 'enhance' | 'eq' | 'dynamics' | 'pitch' | 'space' | 'master';
+function loadRec(): RecSettings {
+  try {
+    return { deviceId: '', monitor: false, latencyMs: 0, ...JSON.parse(localStorage.getItem(REC_KEY) || '{}') };
+  } catch {
+    return { deviceId: '', monitor: false, latencyMs: 0 };
+  }
+}
+
+type Tab = 'files' | 'mix' | 'edit' | 'enhance' | 'eq' | 'dynamics' | 'pitch' | 'fx' | 'master';
 const RACK_TABS: { id: Tab; label: string }[] = [
+  { id: 'edit', label: 'Edit' },
   { id: 'enhance', label: 'Enhance' },
   { id: 'eq', label: 'EQ' },
   { id: 'dynamics', label: 'Dynamics' },
   { id: 'pitch', label: 'Pitch' },
-  { id: 'space', label: 'Space' },
+  { id: 'fx', label: 'FX' },
   { id: 'master', label: 'Master' },
 ];
 const MOBILE_TABS: { id: Tab; label: string }[] = [{ id: 'files', label: 'Files' }, { id: 'mix', label: 'Mix' }, ...RACK_TABS];
 
+/** Undo history for every parameter change; rapid changes (a knob drag) coalesce into one step. */
+function useHistory(initial: SessionParams) {
+  const [params, setParamsRaw] = useState(initial);
+  const h = useRef({ past: [] as SessionParams[], future: [] as SessionParams[], committed: initial, last: 0, travelling: false });
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const H = h.current;
+    if (params === H.committed) return;
+    if (H.travelling) {
+      H.travelling = false;
+    } else {
+      const now = performance.now();
+      if (now - H.last > 600) {
+        H.past.push(H.committed);
+        if (H.past.length > 200) H.past.shift();
+      }
+      H.last = now;
+      H.future = [];
+    }
+    H.committed = params;
+    bump((n) => n + 1);
+  }, [params]);
+  const undo = useCallback(() => {
+    const H = h.current;
+    const prev = H.past.pop();
+    if (!prev) return;
+    H.future.push(H.committed);
+    H.travelling = true;
+    H.last = 0;
+    setParamsRaw(prev);
+  }, []);
+  const redo = useCallback(() => {
+    const H = h.current;
+    const next = H.future.pop();
+    if (!next) return;
+    H.past.push(H.committed);
+    H.travelling = true;
+    H.last = 0;
+    setParamsRaw(next);
+  }, []);
+  const reset = useCallback((p: SessionParams) => {
+    h.current = { past: [], future: [], committed: p, last: 0, travelling: false };
+    setParamsRaw(p);
+    bump((n) => n + 1);
+  }, []);
+  return { params, setParams: setParamsRaw, undo, redo, reset, canUndo: h.current.past.length > 0, canRedo: h.current.future.length > 0 };
+}
+
+async function saveBlob(blob: Blob, name: string) {
+  const w = window as unknown as { showSaveFilePicker?: (o: object) => Promise<{ createWritable: () => Promise<{ write: (b: Blob) => Promise<void>; close: () => Promise<void> }> }> };
+  if (w.showSaveFilePicker) {
+    try {
+      const handle = await w.showSaveFilePicker({ suggestedName: name, types: [{ description: 'ToneCraft project', accept: { 'application/octet-stream': ['.tonecraft'] } }] });
+      const s = await handle.createWritable();
+      await s.write(blob);
+      await s.close();
+      return;
+    } catch (e) {
+      if ((e as DOMException).name === 'AbortError') return;
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
 export default function App() {
   const status = useSyncExternalStore(engine.subscribe, engine.getStatus);
-  const [params, setParams] = useState<SessionParams>(loadParams);
+  const { params, setParams, undo, redo, reset, canUndo, canRedo } = useHistory(loadParams());
   const [tab, setTab] = useState<Tab>('enhance');
   const [mTab, setMTab] = useState<Tab>('files');
   const [showExport, setShowExport] = useState(false);
   const [notes, setNotes] = useState<PanelProps['notes']>({});
+  const [rec, setRecRaw] = useState<RecSettings>(loadRec);
   const mobile = useMediaQuery('(max-width: 900px)');
   const timeRef = useRef<HTMLSpanElement>(null);
+  const projectInput = useRef<HTMLInputElement>(null);
   const install = useInstallPrompt();
+
+  const setRec = (r: RecSettings) => {
+    setRecRaw(r);
+    localStorage.setItem(REC_KEY, JSON.stringify(r));
+  };
 
   useEffect(() => {
     engine.setParams(params);
@@ -76,13 +164,13 @@ export default function App() {
     if (!timeRef.current) return;
     const pos = engine.position();
     timeRef.current.textContent = fmtTime(pos);
-    if (status.playing && pos >= status.duration) engine.stop();
+    if (status.playing && !status.recording && pos >= status.duration) engine.stop();
   });
 
   const upd = useCallback(<K extends Section>(k: K, patch: Partial<SessionParams[K]>) => {
     setParams((p) => ({ ...p, [k]: { ...p[k], ...patch } }));
-  }, []);
-  const setP = useCallback((fn: (p: SessionParams) => SessionParams) => setParams(fn), []);
+  }, [setParams]);
+  const setP = useCallback((fn: (p: SessionParams) => SessionParams) => setParams(fn), [setParams]);
   const paramsRef = useRef(params);
   paramsRef.current = params;
 
@@ -115,10 +203,28 @@ export default function App() {
     });
   };
 
+  const toggleRecord = async () => {
+    if (engine.status.recording) {
+      const r = await engine.stopRecording(rec.latencyMs);
+      if (r) {
+        setParams((p) => ({ ...p, offset: r.offset, edit: DEFAULT_PARAMS.edit }));
+        setNotes((n) => ({ ...n, sync: `Take placed at ${(r.offset * 1000).toFixed(0)} ms (latency compensated by ${Math.round(engine.latencyEstimate(rec.latencyMs) * 1000)} ms).` }));
+      }
+    } else {
+      try {
+        await engine.startRecording(rec.deviceId || undefined, rec.monitor);
+      } catch (e) {
+        engine.setError(micError(e));
+      }
+    }
+  };
+
   const actions: PanelProps['actions'] = {
     load: async (which, f) => {
-      if (which === 'vocal') await engine.loadVocal(f);
-      else {
+      if (which === 'vocal') {
+        setParams((p) => ({ ...p, edit: DEFAULT_PARAMS.edit }));
+        await engine.loadVocal(f);
+      } else {
         const r = await engine.loadBeat(f);
         if (r) setParams((p) => ({ ...p, bpm: r.bpm }));
       }
@@ -137,6 +243,7 @@ export default function App() {
       }),
     autoBalance: () =>
       guard('Balancing vocal against the beat…', async () => {
+        await engine.ensurePrepared();
         const p = paramsRef.current;
         const dry = { ...p, master: { ...p.master, enabled: false } };
         const [v, b] = await Promise.all([engine.render(dry, 'processed', { stem: 'vocal' }), engine.render(dry, 'processed', { stem: 'beat' })]);
@@ -175,20 +282,83 @@ export default function App() {
       setParams((p) => ({ ...p, vocal: { ...p.vocal, solo: which === 'vocal' }, beat: { ...p.beat, solo: which === 'beat' } }));
       setTimeout(() => engine.play(which === 'vocal' ? engine.vocalStart : engine.beatStart), 30);
     },
+    record: toggleRecord,
+    loadReference: (f) => engine.loadReference(f),
   };
 
-  const togglePlay = () => (status.playing ? engine.pause() : engine.play());
+  // ---------------------------------------------------------------- projects
+  const newProject = () => {
+    if ((engine.status.vocal || engine.status.beat) && !confirm('Start a new project? Unsaved changes to this session will be lost.')) return;
+    engine.stop();
+    engine.removeTrack('vocal');
+    engine.removeTrack('beat');
+    engine.removeReference();
+    engine.setLoop({ start: 0, end: 0, on: false });
+    setNotes({});
+    reset(DEFAULT_PARAMS);
+  };
+  const saveProject = async () => {
+    const base = (engine.vocalFile?.name ?? engine.beatFile?.name ?? 'Untitled').replace(/\.[^.]+$/, '');
+    await saveBlob(engine.saveProject(paramsRef.current), `${base}.tonecraft`);
+  };
+  const openProject = async (f: File) => {
+    try {
+      engine.setTask({ label: 'Opening project…', progress: 0.1 });
+      const p = await engine.openProject(f);
+      setNotes({});
+      reset(p);
+    } catch (e) {
+      engine.setError((e as Error).message);
+    } finally {
+      engine.setTask(null);
+    }
+  };
 
+  const togglePlay = () => (status.playing ? (status.recording ? toggleRecord() : engine.pause()) : engine.play());
+  const toggleLoop = () => {
+    const l = engine.status.loop;
+    if (l.end - l.start > 0.02) engine.setLoop({ on: !l.on });
+    else engine.setError('Drag across the timeline ruler to select a loop region first.');
+  };
+  const cutSelection = () => {
+    const l = engine.status.loop;
+    const len = engine.status.vocal?.duration ?? 0;
+    const a = Math.max(0, l.start - engine.vocalStart);
+    const b = Math.min(len, l.end - engine.vocalStart);
+    if (b - a > 0.01) setParams((p) => ({ ...p, edit: { ...p.edit, cuts: [...p.edit.cuts, { start: a, end: b }] } }));
+  };
+
+  const keyRef = useRef({ undo, redo, saveProject, toggleLoop, cutSelection, toggleRecord, togglePlay });
+  keyRef.current = { undo, redo, saveProject, toggleLoop, cutSelection, toggleRecord, togglePlay };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      if (e.code === 'Space') {
+      const k = keyRef.current;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (engine.status.playing) engine.pause();
-        else engine.play();
+        if (e.shiftKey) k.redo();
+        else k.undo();
+      } else if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        k.redo();
+      } else if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        k.saveProject();
+      } else if (mod) {
+        return;
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        k.togglePlay();
       } else if (e.key === 'b' || e.key === 'B') {
         engine.setAB(engine.status.ab === 'processed' ? 'original' : 'processed');
+      } else if (e.key === 'r' || e.key === 'R') {
+        if (engine.reference) engine.setAB(engine.status.ab === 'reference' ? 'processed' : 'reference');
+      } else if (e.key === 'l' || e.key === 'L') {
+        k.toggleLoop();
+      } else if (e.key === 'x' || e.key === 'X') {
+        k.cutSelection();
       } else if (e.key === 'Home' || e.key === 'Enter') {
         engine.seek(0);
       }
@@ -197,7 +367,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', key);
   }, []);
 
-  const pp: PanelProps = { p: params, status, upd, setP, actions, notes };
+  const pp: PanelProps = { p: params, status, upd, setP, actions, notes, rec, setRec };
   const hasAudio = !!(status.vocal || status.beat);
 
   const renderTab = (t: Tab) => {
@@ -206,11 +376,14 @@ export default function App() {
         return (
           <>
             <FilesPanel {...pp} />
+            <RecordPanel {...pp} />
             <SyncPanel {...pp} />
           </>
         );
       case 'mix':
         return <MixPanel {...pp} />;
+      case 'edit':
+        return <EditPanel {...pp} />;
       case 'enhance':
         return <EnhancePanel {...pp} />;
       case 'eq':
@@ -219,39 +392,82 @@ export default function App() {
         return <DynamicsPanel {...pp} />;
       case 'pitch':
         return <PitchPanel {...pp} />;
-      case 'space':
-        return <SpacePanel {...pp} />;
+      case 'fx':
+        return <FxPanel {...pp} />;
       case 'master':
         return <MasterPanel {...pp} />;
     }
   };
 
   const abSwitch = (
-    <div className="ab" role="group" aria-label="Before / after">
+    <div className="ab" role="group" aria-label="Before / after / reference">
       <button className={status.ab === 'original' ? 'on' : ''} onClick={() => engine.setAB('original')} title="Hear the unprocessed recording (B)">
         Before
       </button>
       <button className={status.ab === 'processed' ? 'on' : ''} onClick={() => engine.setAB('processed')} title="Hear the processed mix (B)">
         After
       </button>
+      {status.reference && (
+        <button className={status.ab === 'reference' ? 'on ref' : ''} onClick={() => engine.setAB('reference')} title="Hear the reference track (R)">
+          Ref
+        </button>
+      )}
     </div>
   );
 
   const transport = (
     <div className="transport">
-      <button className="icon-btn" onClick={() => engine.seek(0)} aria-label="Back to start" title="Back to start">
+      <button className="icon-btn" onClick={() => engine.seek(status.loop.on ? status.loop.start : 0)} aria-label="Back to start" title="Back to start">
         ⏮
       </button>
-      <button className="play" onClick={togglePlay} disabled={!hasAudio} aria-label={status.playing ? 'Pause' : 'Play'}>
+      <button className="play" onClick={togglePlay} disabled={!hasAudio && !status.recording} aria-label={status.playing ? 'Pause' : 'Play'}>
         {status.playing ? '❚❚' : '▶'}
       </button>
-      <button className="icon-btn" onClick={() => engine.stop()} aria-label="Stop" title="Stop">
+      <button className="icon-btn" onClick={() => (status.recording ? toggleRecord() : engine.stop())} aria-label="Stop" title="Stop">
         ■
+      </button>
+      <button className={`icon-btn rec-btn ${status.recording ? 'on' : ''}`} onClick={toggleRecord} aria-label={status.recording ? 'Stop recording' : 'Record'} title="Record a vocal over the beat at the playhead">
+        ●
+      </button>
+      <button className={`icon-btn ${status.loop.on ? 'on' : ''}`} onClick={toggleLoop} aria-label="Loop" title="Loop the selected region (L) — drag on the ruler to select">
+        ⟳
       </button>
       <div className="clock">
         <span ref={timeRef}>0:00.0</span>
         <small>/ {fmtTime(status.duration)}</small>
       </div>
+    </div>
+  );
+
+  const projectButtons = (
+    <div className="proj" role="group" aria-label="Project">
+      <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
+        ↶
+      </button>
+      <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+        ↷
+      </button>
+      <span className="sep" />
+      <button className="btn ghost sm" onClick={newProject} title="New project">
+        New
+      </button>
+      <button className="btn ghost sm" onClick={() => projectInput.current?.click()} title="Open a .tonecraft project">
+        Open
+      </button>
+      <button className="btn ghost sm" onClick={saveProject} disabled={!hasAudio} title="Save project with its audio (Ctrl+S)">
+        Save
+      </button>
+      <input
+        ref={projectInput}
+        type="file"
+        accept=".tonecraft"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) openProject(f);
+          e.target.value = '';
+        }}
+      />
     </div>
   );
 
@@ -270,12 +486,13 @@ export default function App() {
             {!mobile && <small>Vocal mix & master studio</small>}
           </div>
         </div>
+        {!mobile && projectButtons}
         {!mobile && transport}
         <div className="top-right">
           {!mobile && (
             <>
               {abSwitch}
-              <label className="lm" title="Match the loudness of Before to After for a fair comparison">
+              <label className="lm" title="Match the loudness of Before / Ref to After for a fair comparison">
                 <Switch on={status.levelMatch} onChange={(v) => engine.setLevelMatch(v)} label="Level match" />
                 Level match
               </label>
@@ -298,6 +515,7 @@ export default function App() {
         )}
       </header>
 
+      <UpdateBanner />
       {status.error && (
         <div className="toast" role="alert">
           {status.error}
@@ -309,6 +527,7 @@ export default function App() {
 
       {mobile ? (
         <>
+          <div className="mproj">{projectButtons}</div>
           <section className="arrange">
             <Timeline status={status} params={params} onOffset={(o) => setParams((p) => ({ ...p, offset: o }))} onToggleTrack={(t, w) => upd(t, { [w]: !params[t][w] })} compact />
           </section>
@@ -333,15 +552,16 @@ export default function App() {
           <main className="workspace">
             <section className="arrange">
               <Timeline status={status} params={params} onOffset={(o) => setParams((p) => ({ ...p, offset: o }))} onToggleTrack={(t, w) => upd(t, { [w]: !params[t][w] })} compact={false} />
-              {!hasAudio && (
+              {!hasAudio && !status.recording && (
                 <div className="empty">
                   <h1>Turn a phone recording into a finished song.</h1>
-                  <p>Load your raw vocal and the instrumental on the right. Noise reduction, EQ, compression, de-essing, pitch, space and mastering all run privately in your browser.</p>
+                  <p>Load your raw vocal and the instrumental on the right — or load a beat and record straight into ToneCraft. Noise reduction, EQ, compression, de-essing, pitch, effects and mastering all run privately on your device.</p>
                 </div>
               )}
             </section>
             <aside className="sidebar">
               <FilesPanel {...pp} />
+              <RecordPanel {...pp} />
               <SyncPanel {...pp} />
               <MixPanel {...pp} />
             </aside>

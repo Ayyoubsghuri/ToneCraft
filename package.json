@@ -1,8 +1,8 @@
 {
   "name": "tonecraft",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "ToneCraft \u2014 browser-based vocal mixing & mastering studio",
+  "description": "ToneCraft — browser-based vocal mixing & mastering studio",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,6 +15,9 @@
     "dist:linux": "npm run build && electron-builder --linux"
   },
   "license": "MIT",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
   "devDependencies": {
     "@breezystack/lamejs": "^1.2.7",
     "@shiguredo/rnnoise-wasm": "^2025.1.5",
@@ -85,10 +88,19 @@
           "arch": [
             "universal"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "universal"
+          ]
         }
       ],
       "category": "public.app-category.music",
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "ToneCraft records your vocal from the microphone."
+      }
     },
     "linux": {
       "target": [

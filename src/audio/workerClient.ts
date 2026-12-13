@@ -3,6 +3,16 @@ import type { LoudnessReport } from './dsp/loudness';
 import type { SyncResult } from './dsp/sync';
 import type { ScaleName } from './params';
 
+export interface PitchData {
+  hop: number;
+  f0: Float32Array;
+  semis: Float32Array;
+}
+export interface PreparedVocal {
+  audio: Float32Array;
+  pitch: PitchData | null;
+}
+
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; onProgress?: (p: number) => void };
 
 class DspClient {
@@ -34,11 +44,15 @@ class DspClient {
   prepareVocal(
     audio: Float32Array,
     fs: number,
-    opts: { denoise: boolean; amount: number; pitch: null | { key: number; scale: ScaleName; strength: number; speedMs: number } },
+    opts: { denoise: boolean; amount: number; breath: number; pitch: null | { key: number; scale: ScaleName; strength: number; speedMs: number } },
     onProgress?: (p: number) => void,
   ) {
     const copy = audio.slice();
-    return this.call<Float32Array>({ type: 'prepareVocal', audio: copy, fs, ...opts }, [copy.buffer], onProgress);
+    return this.call<PreparedVocal>({ type: 'prepareVocal', audio: copy, fs, ...opts }, [copy.buffer], onProgress);
+  }
+
+  tonalBalance(channels: Float32Array[], fs: number) {
+    return this.call<number[]>({ type: 'tonalBalance', channels, fs });
   }
 
   loudness(channels: Float32Array[], fs: number) {

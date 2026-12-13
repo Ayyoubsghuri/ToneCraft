@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 // Heavy offline DSP runs here so the UI and real-time audio never stall.
 
-import { analyzeVocal } from './dsp/analysis';
+import { analyzeVocal, tonalBalance } from './dsp/analysis';
+import { breathControl } from './dsp/breath';
 import { denoise } from './dsp/denoise';
 import { encodeMp3, encodeWav, type WavDepth } from './dsp/encode';
 import { measureLoudness } from './dsp/loudness';
@@ -13,7 +14,8 @@ import type { ScaleName } from './params';
 declare const self: DedicatedWorkerGlobalScope;
 
 type Req =
-  | { type: 'prepareVocal'; audio: Float32Array; fs: number; denoise: boolean; amount: number; pitch: null | { key: number; scale: ScaleName; strength: number; speedMs: number } }
+  | { type: 'prepareVocal'; audio: Float32Array; fs: number; denoise: boolean; amount: number; breath: number; pitch: null | { key: number; scale: ScaleName; strength: number; speedMs: number } }
+  | { type: 'tonalBalance'; channels: Float32Array[]; fs: number }
   | { type: 'loudness'; channels: Float32Array[]; fs: number }
   | { type: 'sync'; vocal: Float32Array; beat: Float32Array; fs: number }
   | { type: 'bpm'; audio: Float32Array; fs: number }
@@ -34,29 +36,38 @@ self.onmessage = async (ev: MessageEvent<{ id: number; req: Req }>) => {
     switch (req.type) {
       case 'prepareVocal': {
         let audio = req.audio;
-        if (req.denoise) {
+        const needRnn = req.denoise || req.breath > 0;
+        const amount = req.denoise ? req.amount : 0; // breath-only: RNNoise just for voice activity
+        const pitchShare = req.pitch ? 0.5 : 1;
+        if (needRnn) {
           // req.audio is a fresh copy each time; compare content cheaply by length + a few probes
           const same =
             denoiseCache &&
-            denoiseCache.amount === req.amount &&
+            denoiseCache.amount === amount &&
             denoiseCache.src.length === audio.length &&
             [0.1, 0.3, 0.5, 0.7, 0.9].every((f) => denoiseCache!.src[Math.floor(f * audio.length)] === audio[Math.floor(f * audio.length)]);
           if (!same) {
-            const r = await denoise(audio, req.amount, (p) => progress(req.pitch ? p * 0.5 : p));
-            denoiseCache = { src: audio, amount: req.amount, audio: r.audio, vad: r.vad };
+            const r = await denoise(audio, amount, (p) => progress(p * pitchShare));
+            denoiseCache = { src: audio, amount, audio: r.audio, vad: r.vad };
           }
           lastVad = denoiseCache!.vad;
-          audio = denoiseCache!.audio;
+          audio = breathControl(denoiseCache!.audio, denoiseCache!.vad, req.fs, req.breath);
         }
+        let pitch: { hop: number; f0: Float32Array; semis: Float32Array } | null = null;
         if (req.pitch) {
-          audio = pitchCorrect(audio, req.fs, req.pitch, (p) => progress(req.denoise ? 0.5 + p * 0.5 : p));
-        } else {
+          const r = pitchCorrect(audio, req.fs, req.pitch, (p) => progress(needRnn ? 0.5 + p * 0.5 : p));
+          audio = r.audio;
+          pitch = { hop: r.hop, f0: r.f0, semis: r.semis };
+        } else if (audio === req.audio || (denoiseCache && audio === denoiseCache.audio)) {
           audio = audio.slice();
         }
-        result = audio;
+        result = { audio, pitch };
         transfer.push(audio.buffer);
         break;
       }
+      case 'tonalBalance':
+        result = tonalBalance(req.channels, req.fs);
+        break;
       case 'loudness':
         result = measureLoudness(req.channels, req.fs);
         break;
