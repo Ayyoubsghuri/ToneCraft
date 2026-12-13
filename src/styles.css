@@ -372,3 +372,18 @@ html.wco .topbar .taskbar span { right: calc(100vw - env(titlebar-area-x, 0px) -
 @keyframes spin { to { transform: rotate(360deg); } }
 .steps li.pending i { color: var(--dim); }
 .steps li.pending b { color: var(--muted); }
+
+/* ---------- iOS install sheet ---------- */
+.modal-backdrop.sheet { align-items: end; padding-bottom: calc(30px + env(safe-area-inset-bottom)); }
+.modal.ios-install { width: min(440px, 100%); margin-bottom: max(8px, env(safe-area-inset-bottom)); }
+.app-tile { display: flex; gap: 12px; align-items: center; }
+.app-tile img { border-radius: 13px; box-shadow: 0 4px 14px rgba(0,0,0,0.5); }
+.app-tile strong { display: block; font-size: 15px; }
+.app-tile small { color: var(--muted); font-size: 12px; }
+.ios-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.ios-steps li { display: flex; gap: 12px; align-items: center; font-size: 14px; line-height: 1.4; }
+.ios-steps .n { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--panel2); border: 1px solid var(--line2); display: grid; place-items: center; font-weight: 700; font-size: 13px; color: var(--teal); }
+.ios-steps .glyph { display: inline-grid; place-items: center; vertical-align: middle; width: 28px; height: 28px; border-radius: 7px; background: #2a2d35; color: #4ea1ff; font-style: normal; margin: 0 2px; }
+.ios-steps .glyph.plus { color: var(--text); font-size: 16px; }
+.ios-arrow { position: fixed; left: 50%; bottom: 4px; transform: translateX(-50%); color: var(--teal); font-size: 22px; animation: bob 1.2s ease-in-out infinite; pointer-events: none; }
+@keyframes bob { 50% { transform: translate(-50%, 5px); } }

@@ -47,3 +47,11 @@ export function useInstallPrompt(): (() => Promise<void>) | null {
     notify();
   };
 }
+
+/** iPhone / iPad (incl. iPadOS reporting as Mac). iOS has no install prompt: users add the app from the Share menu. */
+export const isIOS = () =>
+  typeof navigator !== 'undefined' &&
+  (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+/** True when we should offer the manual "Add to Home Screen" steps (iOS browser tab, not yet installed). */
+export const canAddToHomeScreen = () => isIOS() && !isInstalledApp();

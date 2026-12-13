@@ -6,7 +6,8 @@ import { dsp } from './audio/workerClient';
 import { Switch, fmtTime, useMediaQuery, useRaf } from './ui/controls';
 import { ExportDialog } from './ui/ExportDialog';
 import { FinishTrack, type FinishRunner } from './ui/FinishTrack';
-import { useInstallPrompt } from './ui/install';
+import { canAddToHomeScreen, useInstallPrompt } from './ui/install';
+import { IosInstall } from './ui/IosInstall';
 import { Meters } from './ui/Meters';
 import {
   DynamicsPanel,
@@ -155,6 +156,8 @@ export default function App() {
   const timeRef = useRef<HTMLSpanElement>(null);
   const projectInput = useRef<HTMLInputElement>(null);
   const install = useInstallPrompt();
+  const [iosInstallable] = useState(canAddToHomeScreen);
+  const [showIosInstall, setShowIosInstall] = useState(false);
 
   const setRec = (r: RecSettings) => {
     setRecRaw(r);
@@ -551,6 +554,11 @@ export default function App() {
               </label>
             </>
           )}
+          {iosInstallable && !install && (
+            <button className="btn ghost install" onClick={() => setShowIosInstall(true)} title="Add ToneCraft to your Home Screen as an app">
+              ⤓ Install
+            </button>
+          )}
           {install && (
             <button className="btn ghost install" onClick={install} title="Install ToneCraft as a desktop app — works offline, opens in its own window">
               ⤓ {mobile ? 'Install' : 'Install app'}
@@ -637,6 +645,7 @@ export default function App() {
           </section>
         </>
       )}
+      {showIosInstall && <IosInstall onClose={() => setShowIosInstall(false)} />}
       {showFinish && <FinishTrack status={status} run={finishTrack} onClose={() => setShowFinish(false)} />}
       {showExport && <ExportDialog params={params} status={status} onClose={() => setShowExport(false)} />}
     </div>
