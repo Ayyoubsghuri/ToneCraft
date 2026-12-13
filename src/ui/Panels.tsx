@@ -13,6 +13,9 @@ export interface PanelProps {
   setP: (fn: (p: SessionParams) => SessionParams) => void;
   rec: RecSettings;
   setRec: (r: RecSettings) => void;
+  /** Finished-song mode: one stereo mix in the instrumental slot, mastered as a whole. */
+  songMode: boolean;
+  setSongMode: (v: boolean) => void;
   actions: {
     load: (which: 'vocal' | 'beat', f: File) => void;
     remove: (which: 'vocal' | 'beat') => void;
@@ -32,10 +35,10 @@ const busy = (s: EngineStatus) => !!s.task;
 const lufs = (v?: number) => (v === undefined || !Number.isFinite(v) ? '—' : v.toFixed(1));
 
 // ------------------------------------------------------------------ Files
-function UploadCard({ which, info, onFile, onRemove, onPreview, color }: { which: 'vocal' | 'beat'; info: TrackInfo | null; onFile: (f: File) => void; onRemove: () => void; onPreview: () => void; color: string }) {
+function UploadCard({ which, info, onFile, onRemove, onPreview, color, song }: { which: 'vocal' | 'beat'; info: TrackInfo | null; onFile: (f: File) => void; onRemove: () => void; onPreview: () => void; color: string; song?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
-  const title = which === 'vocal' ? 'Vocal recording' : 'Instrumental / beat';
+  const title = song ? 'Your finished song' : which === 'vocal' ? 'Vocal recording' : 'Instrumental / beat';
   return (
     <div
       className={`upload ${over ? 'over' : ''} ${info ? 'has' : ''}`}
@@ -86,9 +89,11 @@ function UploadCard({ which, info, onFile, onRemove, onPreview, color }: { which
             </span>
           </div>
           <div className="upload-actions">
-            <button className="btn ghost sm" onClick={onPreview}>
-              ▶ Preview solo
-            </button>
+            {!song && (
+              <button className="btn ghost sm" onClick={onPreview}>
+                ▶ Preview solo
+              </button>
+            )}
             <button className="btn ghost sm" onClick={() => input.current?.click()}>
               Replace
             </button>
@@ -99,7 +104,7 @@ function UploadCard({ which, info, onFile, onRemove, onPreview, color }: { which
         </>
       ) : (
         <button className="upload-empty" onClick={() => input.current?.click()}>
-          <span className="upload-icon">{which === 'vocal' ? '🎙' : '🎹'}</span>
+          <span className="upload-icon">{song ? '🎧' : which === 'vocal' ? '🎙' : '🎹'}</span>
           <strong>{title}</strong>
           <small>Drop or tap to choose · WAV, MP3, M4A, AAC, FLAC, OGG</small>
         </button>
@@ -108,13 +113,28 @@ function UploadCard({ which, info, onFile, onRemove, onPreview, color }: { which
   );
 }
 
-export function FilesPanel({ status, actions }: PanelProps) {
+export function FilesPanel({ status, actions, songMode, setSongMode }: PanelProps) {
   return (
     <Module title="Session files" accent="#3ee6c4">
+      <div className="seg mode-seg" role="group" aria-label="What are you uploading?">
+        <button className={!songMode ? 'on' : ''} onClick={() => setSongMode(false)} disabled={!!status.task}>
+          Vocal + beat
+        </button>
+        <button className={songMode ? 'on' : ''} onClick={() => setSongMode(true)} disabled={!!status.task}>
+          Finished song
+        </button>
+      </div>
+      {songMode ? (
+        <div className="uploads">
+          <UploadCard which="beat" song info={status.beat} color="#c6f432" onFile={(f) => actions.load('beat', f)} onRemove={() => actions.remove('beat')} onPreview={() => {}} />
+          <p className="note muted">Upload a complete mix (vocals and music together). ToneCraft analyses it and masters it as a whole: EQ, compression, stereo width and loudness.</p>
+        </div>
+      ) : (
       <div className="uploads">
         <UploadCard which="vocal" info={status.vocal} color="#3ee6c4" onFile={(f) => actions.load('vocal', f)} onRemove={() => actions.remove('vocal')} onPreview={() => actions.preview('vocal')} />
         <UploadCard which="beat" info={status.beat} color="#9b7bff" onFile={(f) => actions.load('beat', f)} onRemove={() => actions.remove('beat')} onPreview={() => actions.preview('beat')} />
       </div>
+      )}
     </Module>
   );
 }

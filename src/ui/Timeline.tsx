@@ -9,11 +9,12 @@ interface Props {
   onOffset: (offset: number) => void;
   onToggleTrack: (track: 'vocal' | 'beat', what: 'mute' | 'solo') => void;
   compact: boolean;
+  songMode?: boolean;
 }
 
 const COLORS = { vocal: '#3ee6c4', beat: '#9b7bff', master: '#c6f432' };
 
-export function Timeline({ status, params, onOffset, onToggleTrack, compact }: Props) {
+export function Timeline({ status, params, onOffset, onToggleTrack, compact, songMode = false }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [zoom, setZoom] = useState(1);
   const view = useRef({ start: 0, pps: 1, width: 1 });
@@ -27,7 +28,7 @@ export function Timeline({ status, params, onOffset, onToggleTrack, compact }: P
   const beatStart = Math.max(0, -offset);
   const dur = Math.max(1, status.duration || 0, dragOffset !== null ? Math.max((status.vocal?.duration ?? 0) + vocalStart, (status.beat?.duration ?? 0) + beatStart) : 0);
 
-  const lanes: { id: 'vocal' | 'beat' | 'master'; name: string; sub: string; peaks?: Peaks; start: number; color: string; dim?: boolean }[] = [
+  const allLanes: { id: 'vocal' | 'beat' | 'master'; name: string; sub: string; peaks?: Peaks; start: number; color: string; dim?: boolean }[] = [
     {
       id: 'vocal',
       name: 'Vocal',
@@ -36,9 +37,13 @@ export function Timeline({ status, params, onOffset, onToggleTrack, compact }: P
       start: vocalStart,
       color: COLORS.vocal,
     },
-    { id: 'beat', name: 'Instrumental', sub: status.beat ? `${params.bpm} bpm` : '', peaks: engine.peaks.beat, start: beatStart, color: COLORS.beat },
-    { id: 'master', name: 'Master', sub: status.renderStale ? 'updating…' : 'rendered', peaks: engine.peaks.master, start: 0, color: COLORS.master, dim: status.renderStale },
+    songMode
+      ? { id: 'beat', name: 'Song', sub: 'original', peaks: engine.peaks.beat, start: beatStart, color: COLORS.beat }
+      : { id: 'beat', name: 'Instrumental', sub: status.beat ? `${params.bpm} bpm` : '', peaks: engine.peaks.beat, start: beatStart, color: COLORS.beat },
+    { id: 'master', name: songMode ? 'Mastered' : 'Master', sub: status.renderStale ? 'updating…' : 'rendered', peaks: engine.peaks.master, start: 0, color: COLORS.master, dim: status.renderStale },
   ];
+  // in finished-song mode there is no vocal lane; keep lane indices consistent for hit-testing
+  const lanes = songMode ? allLanes.filter((l) => l.id !== 'vocal') : allLanes;
 
   const timeAt = (x: number) => view.current.start + x / view.current.pps;
 

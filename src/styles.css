@@ -387,3 +387,4 @@ html.wco .topbar .taskbar span { right: calc(100vw - env(titlebar-area-x, 0px) -
 .ios-steps .glyph.plus { color: var(--text); font-size: 16px; }
 .ios-arrow { position: fixed; left: 50%; bottom: 4px; transform: translateX(-50%); color: var(--teal); font-size: 22px; animation: bob 1.2s ease-in-out infinite; pointer-events: none; }
 @keyframes bob { 50% { transform: translate(-50%, 5px); } }
+.mode-seg { margin-bottom: 10px; }

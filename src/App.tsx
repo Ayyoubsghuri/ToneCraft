@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { engine, SAMPLE_RATE } from './audio/engine';
 import { DEFAULT_PARAMS, NOTE_NAMES, type SessionParams } from './audio/params';
 import { smartSettings } from './audio/smart';
+import { songMasterSettings, stereoStats } from './audio/songMaster';
 import { dsp } from './audio/workerClient';
 import { Switch, fmtTime, useMediaQuery, useRaf } from './ui/controls';
 import { ExportDialog } from './ui/ExportDialog';
@@ -74,6 +75,9 @@ const RACK_TABS: { id: Tab; label: string }[] = [
   { id: 'master', label: 'Master' },
 ];
 const MOBILE_TABS: { id: Tab; label: string }[] = [{ id: 'files', label: 'Files' }, { id: 'mix', label: 'Mix' }, ...RACK_TABS];
+// a finished song only goes through the master bus
+const SONG_RACK_TABS: { id: Tab; label: string }[] = [{ id: 'master', label: 'Master' }];
+const SONG_MOBILE_TABS: { id: Tab; label: string }[] = [{ id: 'files', label: 'Files' }, ...SONG_RACK_TABS];
 
 /** Undo history for every parameter change; rapid changes (a knob drag) coalesce into one step. */
 function useHistory(initial: SessionParams) {
@@ -150,6 +154,17 @@ export default function App() {
   const [mTab, setMTab] = useState<Tab>('files');
   const [showExport, setShowExport] = useState(false);
   const [showFinish, setShowFinish] = useState(false);
+  const [songMode, setSongModeRaw] = useState(() => localStorage.getItem('tonecraft.mode') === 'song');
+  const setSongMode = (v: boolean) => {
+    if (v === songMode) return;
+    if (v && engine.status.vocal) {
+      if (!confirm('Switch to finished-song mode? The vocal track will be removed from this session.')) return;
+      engine.removeTrack('vocal');
+    }
+    setSongModeRaw(v);
+    localStorage.setItem('tonecraft.mode', v ? 'song' : 'vocal');
+    setTab(v ? 'master' : 'enhance');
+  };
   const [notes, setNotes] = useState<PanelProps['notes']>({});
   const [rec, setRecRaw] = useState<RecSettings>(loadRec);
   const mobile = useMediaQuery('(max-width: 900px)');
@@ -237,6 +252,26 @@ export default function App() {
       engine.setParams(np);
       setParams(np);
     };
+    if (songMode || (!engine.rawVocal && engine.beat)) {
+      // ---- finished song: measurement-driven mastering of the whole mix
+      const buf = engine.beat!;
+      onStep('analyze');
+      const chans = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c));
+      const [loud, tonal] = await Promise.all([dsp.loudness(chans, SAMPLE_RATE), dsp.tonalBalance(chans, SAMPLE_RATE)]);
+      const stereo = stereoStats(buf);
+      onStep('eq');
+      const { params: np, notes: n } = songMasterSettings(p, tonal, loud, stereo, engine.status.tonal.reference ?? null);
+      apply(np);
+      onStep('dynamics');
+      await new Promise((r) => setTimeout(r, 50));
+      onStep('master');
+      const { drive, report } = await engine.optimizeLoudness(p);
+      apply({ ...p, master: { ...p.master, drive } });
+      n.push(`Mastered: ${report.integrated.toFixed(1)} LUFS, ${report.truePeak.toFixed(1)} dBTP (was ${loud.integrated.toFixed(1)} LUFS, ${loud.truePeak.toFixed(1)} dBTP).`);
+      onStep('deliver');
+      const out = await engine.exportMix(p, { format: 'wav', depth: 24, kbps: 0, what: 'master' });
+      return { ...out, notes: n };
+    }
     onStep('enhance');
     if (engine.rawVocalMono) {
       apply({ ...p, enhance: { ...p.enhance, denoise: true } });
@@ -283,6 +318,15 @@ export default function App() {
 
   const actions: PanelProps['actions'] = {
     load: async (which, f) => {
+      if (which === 'beat' && songMode) {
+        const r = await engine.loadBeat(f);
+        if (r) {
+          // a mastered song is judged against the original; start neutral and open Finish
+          setParams((p) => ({ ...p, bpm: r.bpm, beat: { ...p.beat, gain: 0, pan: 0, mute: false, solo: false } }));
+          setShowFinish(true);
+        }
+        return;
+      }
       if (which === 'vocal') {
         setParams((p) => ({ ...p, edit: DEFAULT_PARAMS.edit }));
         await engine.loadVocal(f);
@@ -423,17 +467,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', key);
   }, []);
 
-  const pp: PanelProps = { p: params, status, upd, setP, actions, notes, rec, setRec };
+  const pp: PanelProps = { p: params, status, upd, setP, actions, notes, rec, setRec, songMode, setSongMode };
   const hasAudio = !!(status.vocal || status.beat);
 
-  const renderTab = (t: Tab) => {
+  const renderTab = (t0: Tab) => {
+    const t: Tab = songMode && t0 !== 'files' ? 'master' : t0;
     switch (t) {
       case 'files':
         return (
           <>
             <FilesPanel {...pp} />
-            <RecordPanel {...pp} />
-            <SyncPanel {...pp} />
+            {!songMode && <RecordPanel {...pp} />}
+            {!songMode && <SyncPanel {...pp} />}
           </>
         );
       case 'mix':
@@ -482,9 +527,11 @@ export default function App() {
       <button className="icon-btn" onClick={() => (status.recording ? toggleRecord() : engine.stop())} aria-label="Stop" title="Stop">
         ■
       </button>
+{!songMode && (
       <button className={`icon-btn rec-btn ${status.recording ? 'on' : ''}`} onClick={toggleRecord} aria-label={status.recording ? 'Stop recording' : 'Record'} title="Record a vocal over the beat at the playhead">
         ●
       </button>
+      )}
       <button className={`icon-btn ${status.loop.on ? 'on' : ''}`} onClick={toggleLoop} aria-label="Loop" title="Loop the selected region (L) — drag on the ruler to select">
         ⟳
       </button>
@@ -593,11 +640,11 @@ export default function App() {
         <>
           <div className="mproj">{projectButtons}</div>
           <section className="arrange">
-            <Timeline status={status} params={params} onOffset={(o) => setParams((p) => ({ ...p, offset: o }))} onToggleTrack={(t, w) => upd(t, { [w]: !params[t][w] })} compact />
+            <Timeline status={status} params={params} onOffset={(o) => setParams((p) => ({ ...p, offset: o }))} onToggleTrack={(t, w) => upd(t, { [w]: !params[t][w] })} compact songMode={songMode} />
           </section>
           <nav className="mtabs">
-            {MOBILE_TABS.map((t) => (
-              <button key={t.id} className={mTab === t.id ? 'on' : ''} onClick={() => setMTab(t.id)}>
+            {(songMode ? SONG_MOBILE_TABS : MOBILE_TABS).map((t) => (
+              <button key={t.id} className={(songMode && mTab !== 'files' ? 'master' : mTab) === t.id ? 'on' : ''} onClick={() => setMTab(t.id)}>
                 {t.label}
               </button>
             ))}
@@ -615,25 +662,25 @@ export default function App() {
         <>
           <main className="workspace">
             <section className="arrange">
-              <Timeline status={status} params={params} onOffset={(o) => setParams((p) => ({ ...p, offset: o }))} onToggleTrack={(t, w) => upd(t, { [w]: !params[t][w] })} compact={false} />
+              <Timeline status={status} params={params} onOffset={(o) => setParams((p) => ({ ...p, offset: o }))} onToggleTrack={(t, w) => upd(t, { [w]: !params[t][w] })} compact={false} songMode={songMode} />
               {!hasAudio && !status.recording && (
                 <div className="empty">
-                  <h1>Turn a phone recording into a finished song.</h1>
-                  <p>Load your raw vocal and the instrumental on the right — or load a beat and record straight into ToneCraft. Noise reduction, EQ, compression, de-essing, pitch, effects and mastering all run privately on your device.</p>
+                  <h1>{songMode ? 'Master your finished song.' : 'Turn a phone recording into a finished song.'}</h1>
+                  <p>{songMode ? 'Upload your complete mix on the right. ToneCraft measures its tone, dynamics and stereo image, masters it to streaming loudness and gives you a 24-bit / 48 kHz WAV, all on your device.' : 'Load your raw vocal and the instrumental on the right — or load a beat and record straight into ToneCraft. Noise reduction, EQ, compression, de-essing, pitch, effects and mastering all run privately on your device.'}</p>
                 </div>
               )}
             </section>
             <aside className="sidebar">
               <FilesPanel {...pp} />
-              <RecordPanel {...pp} />
-              <SyncPanel {...pp} />
-              <MixPanel {...pp} />
+              {!songMode && <RecordPanel {...pp} />}
+              {!songMode && <SyncPanel {...pp} />}
+              {!songMode && <MixPanel {...pp} />}
             </aside>
           </main>
           <section className="rack">
             <nav className="rack-tabs">
-              {RACK_TABS.map((t) => (
-                <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+              {(songMode ? SONG_RACK_TABS : RACK_TABS).map((t) => (
+                <button key={t.id} className={(songMode ? 'master' : tab) === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
                   {t.label}
                 </button>
               ))}
@@ -646,7 +693,7 @@ export default function App() {
         </>
       )}
       {showIosInstall && <IosInstall onClose={() => setShowIosInstall(false)} />}
-      {showFinish && <FinishTrack status={status} run={finishTrack} onClose={() => setShowFinish(false)} />}
+      {showFinish && <FinishTrack songMode={songMode} status={status} run={finishTrack} onClose={() => setShowFinish(false)} />}
       {showExport && <ExportDialog params={params} status={status} onClose={() => setShowExport(false)} />}
     </div>
   );

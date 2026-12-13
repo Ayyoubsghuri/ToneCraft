@@ -76,7 +76,7 @@ jobs:
             | **macOS** (Intel + Apple Silicon) | `ToneCraft-*-mac-universal.dmg` |
             | **Linux** | `.AppImage` or `.deb` |
 
-            **New in this version:** one-tap *Finish track* (enhance, balance, master and deliver a 24-bit / 48 kHz WAV); cleaner pitch correction without the ghost layer; echo (delay) now off by default; much lower CPU use (smoother on laptops and phones); fixed silent playback after an update. Also includes v1.1 tools: recording, editing, undo/redo, projects, gate, breath control, saturation, doubler, master EQ, multiband, reference A/B, pitch graph and auto-updates.
+            **New in this version:** *Finished song* mode: upload a complete mix and ToneCraft masters it automatically (tonal balance EQ, compression, stereo width, −14 LUFS), delivering a 24-bit / 48 kHz WAV. Also from 1.2: one-tap *Finish track* (enhance, balance, master and deliver a 24-bit / 48 kHz WAV); cleaner pitch correction without the ghost layer; echo (delay) now off by default; much lower CPU use (smoother on laptops and phones); fixed silent playback after an update. Also includes v1.1 tools: recording, editing, undo/redo, projects, gate, breath control, saturation, doubler, master EQ, multiband, reference A/B, pitch graph and auto-updates.
 
             Already installed? The Windows installer and Linux AppImage/deb versions update themselves from here; macOS and the portable .exe show a notice with a download link.
 

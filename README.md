@@ -23,6 +23,16 @@ npm run build     # type-check + production build into dist/
 
 It's free and runs on the device.
 
+**Finished song mode** (Files → *Finished song*): upload a complete mix instead of separate vocal and beat.
+- ToneCraft measures the song's 1/3-octave tonal balance, loudness range and mid/side stereo energy.
+- It then sets the master chain automatically:
+  - 4-band master EQ toward a target: your reference track if loaded, otherwise a generic average of commercial masters. It corrects ~70% of the difference, at most ±4 dB.
+  - Multiband and glue compression sized to the loudness range (lighter for songs that are already loud).
+  - Stereo width.
+  - −14 LUFS / −1 dBTP via the LUFS optimizer.
+- Output is a 24-bit / 48 kHz WAV. Every decision is listed and stays editable on the Master tab.
+- Vocal-only tools (noise reduction, de-essing, tuning) are not applied to a full mix.
+
 ### Standalone desktop app (Windows / macOS / Linux)
 
 `electron/main.cjs` wraps the same studio in Electron. The whole app is bundled inside the installer and served from a private `app://` scheme, so it **does not depend on Vercel or any server** and works fully offline.
