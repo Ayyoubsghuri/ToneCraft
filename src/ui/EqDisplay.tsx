@@ -2,7 +2,7 @@ import { useMemo, useRef } from 'react';
 import { engine } from '../audio/engine';
 import { eqResponse } from '../audio/eqResponse';
 import type { EqParams } from '../audio/params';
-import { fitCanvas, fmtHz, useRaf } from './controls';
+import { fitCanvas, fmtHz, useRaf, useRedrawGate } from './controls';
 
 const FMIN = 20;
 const FMAX = 20000;
@@ -32,9 +32,12 @@ export function EqDisplay({ eq, onChange }: { eq: EqParams; onChange: (patch: Pa
   const yOf = (db: number, h: number) => h / 2 - (db / DBR) * (h / 2 - 8);
   const dbOf = (y: number, h: number) => ((h / 2 - y) / (h / 2 - 8)) * DBR;
 
+  const changed = useRedrawGate();
   useRaf(() => {
     const c = ref.current;
     if (!c) return;
+    // the live spectrum only moves while playing; otherwise redraw just on EQ / size changes
+    if (!changed(engine.status.playing ? performance.now() : 0, eq, c.clientWidth, c.clientHeight, drag.current)) return;
     const { ctx, w, h } = fitCanvas(c);
     ctx.clearRect(0, 0, w, h);
     // grid

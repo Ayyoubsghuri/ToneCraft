@@ -16,7 +16,10 @@ import { HPF_Q_DB } from './eqResponse';
 import { createImpulse } from './impulse';
 import { dbToGain, delaySeconds, type SessionParams } from './params';
 
-export const WORKLET_URL = `${import.meta.env.BASE_URL}worklets/tonecraft-processors.js`;
+// Imported as a URL so the build gives it a content hash: an updated app can never pair with a
+// stale, cached copy of the processors (which would leave the audio engine unable to start).
+import workletUrl from './worklets/tonecraft-processors.js?url';
+export const WORKLET_URL = workletUrl;
 export const LIMITER_LATENCY = (fs: number) => Math.round(fs * 0.004) - 1 + 12;
 
 export type ABMode = 'processed' | 'original' | 'reference';

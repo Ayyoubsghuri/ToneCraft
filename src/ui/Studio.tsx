@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from 'react';
 import { engine, SAMPLE_RATE, type EngineStatus } from '../audio/engine';
 import { THIRD_OCTAVES } from '../audio/dsp/analysis';
 import { NOTE_NAMES, type SessionParams } from '../audio/params';
-import { Knob, Module, Select, Switch, fitCanvas, fmtDb, fmtHz, fmtTime, useRaf } from './controls';
+import { Knob, Module, Select, Switch, fitCanvas, fmtDb, fmtHz, fmtTime, useRaf, useRedrawGate } from './controls';
+import { updateGrRows } from './Meters';
 import type { PanelProps } from './Panels';
 
 export interface RecSettings {
@@ -30,7 +31,8 @@ export function RecordPanel({ status, rec, setRec, actions }: PanelProps) {
     const db = 20 * Math.log10(engine.inputPeak + 1e-9);
     hold.current = Math.max(db, hold.current - 0.6);
     const pct = Math.max(0, Math.min(100, ((hold.current + 60) / 60) * 100));
-    meter.current.style.width = `${pct}%`;
+    const wv = `${pct.toFixed(1)}%`;
+    if (meter.current.style.width !== wv) meter.current.style.width = wv;
     meter.current.classList.toggle('clip', engine.inputPeak > 0.97);
   }, status.armed);
 
@@ -219,9 +221,7 @@ export function MultibandModule({ p, upd }: PanelProps) {
   useRaf(() => {
     if (!grRef.current) return;
     const gr = engine.status.playing ? engine.multibandReduction() : [0, 0, 0];
-    grRef.current.innerHTML = ['Low', 'Mid', 'High']
-      .map((n, i) => `<div class="gr-row"><span>${n}</span><i><b style="width:${Math.min(100, Math.max(0, gr[i]) * 8)}%"></b></i><em>${Math.max(0, gr[i]).toFixed(1)}</em></div>`)
-      .join('');
+    updateGrRows(grRef.current, [['Low', gr[0]], ['Mid', gr[1]], ['High', gr[2]]]);
   });
   const off = !p.master.enabled || !mb.enabled;
   return (
@@ -370,9 +370,11 @@ export function PitchGraph({ p, status }: { p: SessionParams; status: EngineStat
     range.current = { lo: Math.floor(ms[Math.floor(ms.length * 0.02)]) - 2, hi: Math.ceil(ms[Math.floor(ms.length * 0.98)]) + 2 };
   }, [data, status.pitchVersion]);
 
+  const changed = useRedrawGate();
   useRaf(() => {
     const c = ref.current;
     if (!c) return;
+    if (!changed(engine.position(), engine.pitchData, range.current, p.pitch, status.vocal, c.clientWidth, c.clientHeight)) return;
     const { ctx, w, h } = fitCanvas(c);
     ctx.clearRect(0, 0, w, h);
     const d = engine.pitchData;

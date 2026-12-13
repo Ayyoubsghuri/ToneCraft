@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { engine, SAMPLE_RATE, type EngineStatus, type Peaks } from '../audio/engine';
 import type { SessionParams } from '../audio/params';
-import { fitCanvas, fmtTime, useRaf } from './controls';
+import { fitCanvas, fmtTime, useRaf, useRedrawGate } from './controls';
 
 interface Props {
   status: EngineStatus;
@@ -42,10 +42,26 @@ export function Timeline({ status, params, onOffset, onToggleTrack, compact }: P
 
   const timeAt = (x: number) => view.current.start + x / view.current.pps;
 
+  const changed = useRedrawGate();
+  const bgChanged = useRedrawGate();
+  const bgRef = useRef<HTMLCanvasElement | null>(null);
   const draw = () => {
     const c = canvasRef.current;
     if (!c) return;
-    const { ctx, w, h } = fitCanvas(c);
+    // redraw only when something visible changed (playhead, data, size, zoom, scroll)
+    if (!changed(engine.position(), status, params, zoom, dragOffset, view.current.start, c.clientWidth, c.clientHeight, engine.peaks.master, engine.peaks.procVocal, engine.peaks.rawVocal, engine.peaks.beat)) return;
+    const { ctx: fg, w, h } = fitCanvas(c);
+    // Waveforms, ruler and overlays live on a cached layer; each frame only blits it and draws
+    // the playhead, so playback costs one image copy instead of thousands of fill calls.
+    const bg = (bgRef.current ??= document.createElement('canvas'));
+    const sized = bg.width === c.width && bg.height === c.height;
+    if (!sized) {
+      bg.width = c.width;
+      bg.height = c.height;
+    }
+    const redrawBg = bgChanged(status, params, zoom, dragOffset, view.current.start, c.width, c.height, engine.peaks.master, engine.peaks.procVocal, engine.peaks.rawVocal, engine.peaks.beat) || !sized;
+    const ctx = bg.getContext('2d')!;
+    ctx.setTransform(c.width / w, 0, 0, c.height / h, 0, 0);
     const fit = w / dur;
     const pps = fit * zoom;
     const visible = w / pps;
@@ -54,6 +70,7 @@ export function Timeline({ status, params, onOffset, onToggleTrack, compact }: P
     view.current.width = w;
     const vs = view.current.start;
     const X = (t: number) => (t - vs) * pps;
+    if (redrawBg) {
     ctx.clearRect(0, 0, w, h);
 
     // bar grid from tempo
@@ -172,17 +189,23 @@ export function Timeline({ status, params, onOffset, onToggleTrack, compact }: P
       ctx.fillRect(Math.round(x1), 0, 1, h);
     }
 
+    }
+
+    fg.setTransform(1, 0, 0, 1, 0, 0);
+    fg.clearRect(0, 0, c.width, c.height);
+    fg.drawImage(bg, 0, 0);
+    fg.setTransform(c.width / w, 0, 0, c.height / h, 0, 0);
     // playhead
     const pos = engine.position();
     const px = X(pos);
     if (px >= 0 && px <= w) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(Math.round(px), 0, 1.5, h);
-      ctx.beginPath();
-      ctx.moveTo(px - 6, 0);
-      ctx.lineTo(px + 6, 0);
-      ctx.lineTo(px, 8);
-      ctx.fill();
+      fg.fillStyle = '#ffffff';
+      fg.fillRect(Math.round(px), 0, 1.5, h);
+      fg.beginPath();
+      fg.moveTo(px - 6, 0);
+      fg.lineTo(px + 6, 0);
+      fg.lineTo(px, 8);
+      fg.fill();
     }
     // follow playhead when zoomed
     if (status.playing && zoom > 1 && (px > w * 0.85 || px < 0)) view.current.start = pos - visible * 0.15;

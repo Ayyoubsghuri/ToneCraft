@@ -1,7 +1,7 @@
 /* ToneCraft service worker: makes the installed app load instantly and work offline.
  * All audio processing is local, so once cached the whole studio runs without a network. */
-const CACHE = 'tonecraft-v1';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/favicon.svg', '/worklets/tonecraft-processors.js', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'tonecraft-v2';
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/favicon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -54,7 +54,7 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Everything else (worklets, icons, manifest): stale-while-revalidate.
+  // Everything else (icons, manifest): stale-while-revalidate.
   e.respondWith(
     caches.match(req).then((hit) => {
       const net = fetch(req)

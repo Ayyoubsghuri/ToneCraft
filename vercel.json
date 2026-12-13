@@ -38,15 +38,6 @@
           "value": "no-cache"
         }
       ]
-    },
-    {
-      "source": "/worklets/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-cache"
-        }
-      ]
     }
   ]
 }

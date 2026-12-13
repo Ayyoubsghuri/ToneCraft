@@ -195,7 +195,26 @@ export class AudioEngine {
 
   constructor() {
     this.ctx = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' });
+    // iOS/iPadOS: play through the speaker even when the ring/silent switch is on silent.
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    if (nav.audioSession) {
+      try {
+        nav.audioSession.type = 'playback';
+      } catch {
+        /* unsupported */
+      }
+    }
+    // Browsers only let audio start from a user gesture: resume on the very first tap/click/key.
+    const unlock = () => {
+      if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+    };
+    window.addEventListener('pointerdown', unlock, { capture: true });
+    window.addEventListener('keydown', unlock, { capture: true });
     this.ready = this.init();
+    this.ready.catch((e) => {
+      console.error('audio engine failed to start', e);
+      this.patch({ error: `The audio engine could not start (${(e as Error).message}). Please reload the page.` });
+    });
   }
 
   private async init() {
@@ -541,7 +560,10 @@ export class AudioEngine {
   }
 
   async play(from = this.pausedPos, opts: { beatOnly?: boolean } = {}) {
+    // resume synchronously inside the click/tap (required by Safari), before any await
+    const resumed = this.ctx.state !== 'running' ? this.ctx.resume() : null;
     await this.ready;
+    if (resumed) await resumed.catch(() => {});
     await this.resume();
     this.killSources();
     const dur = this.status.duration;

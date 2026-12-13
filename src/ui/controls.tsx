@@ -169,6 +169,20 @@ export function useRaf(cb: () => void, active = true) {
   }, [active]);
 }
 
+/**
+ * Returns a checker that is true only when `deps` differ from the previous call. Animation
+ * loops use it to skip redrawing canvases when nothing on screen changed (idle = no work).
+ */
+export function useRedrawGate() {
+  const last = useRef<unknown[]>([]);
+  return useCallback((...deps: unknown[]) => {
+    const prev = last.current;
+    if (prev.length === deps.length && deps.every((d, i) => Object.is(d, prev[i]))) return false;
+    last.current = deps;
+    return true;
+  }, []);
+}
+
 export function useMediaQuery(q: string) {
   const get = useCallback(() => typeof window !== 'undefined' && window.matchMedia(q).matches, [q]);
   const [m, setM] = useState(get);

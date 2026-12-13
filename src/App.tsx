@@ -5,6 +5,7 @@ import { smartSettings } from './audio/smart';
 import { dsp } from './audio/workerClient';
 import { Switch, fmtTime, useMediaQuery, useRaf } from './ui/controls';
 import { ExportDialog } from './ui/ExportDialog';
+import { FinishTrack, type FinishRunner } from './ui/FinishTrack';
 import { useInstallPrompt } from './ui/install';
 import { Meters } from './ui/Meters';
 import {
@@ -24,12 +25,15 @@ import { EditPanel, micError, RecordPanel, type RecSettings } from './ui/Studio'
 import { Timeline } from './ui/Timeline';
 import { UpdateBanner } from './ui/UpdateBanner';
 
-const STORE_KEY = 'tonecraft.params.v1';
+const STORE_KEY = 'tonecraft.params.v2';
+const OLD_STORE_KEY = 'tonecraft.params.v1';
 const REC_KEY = 'tonecraft.rec.v1';
 
 function loadParams(): SessionParams {
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    let raw = localStorage.getItem(STORE_KEY);
+    const migrating = !raw;
+    if (!raw) raw = localStorage.getItem(OLD_STORE_KEY);
     if (!raw) return DEFAULT_PARAMS;
     const saved = JSON.parse(raw) as Partial<SessionParams>;
     const out = { ...DEFAULT_PARAMS } as Record<string, unknown>;
@@ -42,6 +46,8 @@ function loadParams(): SessionParams {
     out.offset = 0;
     out.edit = DEFAULT_PARAMS.edit;
     out.master = { ...(out.master as object), drive: 0 };
+    // settings saved by v1.x had the echo (tempo delay) on by default: turn it off once
+    if (migrating) out.delay = { ...(out.delay as object), mix: 0 };
     return out as unknown as SessionParams;
   } catch {
     return DEFAULT_PARAMS;
@@ -142,6 +148,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('enhance');
   const [mTab, setMTab] = useState<Tab>('files');
   const [showExport, setShowExport] = useState(false);
+  const [showFinish, setShowFinish] = useState(false);
   const [notes, setNotes] = useState<PanelProps['notes']>({});
   const [rec, setRecRaw] = useState<RecSettings>(loadRec);
   const mobile = useMediaQuery('(max-width: 900px)');
@@ -163,7 +170,8 @@ export default function App() {
   useRaf(() => {
     if (!timeRef.current) return;
     const pos = engine.position();
-    timeRef.current.textContent = fmtTime(pos);
+    const txt = fmtTime(pos);
+    if (timeRef.current.textContent !== txt) timeRef.current.textContent = txt;
     if (status.playing && !status.recording && pos >= status.duration) engine.stop();
   });
 
@@ -201,6 +209,57 @@ export default function App() {
             : `No beat bleed found in the vocal (confidence ${r.confidence.toFixed(1)}) — likely recorded on headphones. Drag the clip or nudge to align.`,
         }));
     });
+  };
+
+  /** Vocal fader that puts the lead ~1 LU above the instrumental (measured on rendered stems). */
+  const balanceGain = async (p: SessionParams) => {
+    await engine.ensurePrepared();
+    const dry = { ...p, master: { ...p.master, enabled: false } };
+    const [v, b] = await Promise.all([engine.render(dry, 'processed', { stem: 'vocal' }), engine.render(dry, 'processed', { stem: 'beat' })]);
+    const [lv, lb] = await Promise.all([engine.measure(v), engine.measure(b)]);
+    if (!Number.isFinite(lv.integrated) || !Number.isFinite(lb.integrated)) return null;
+    const delta = lb.integrated + 1 - lv.integrated;
+    return { gain: Math.max(-24, Math.min(12, Math.round((p.vocal.gain + delta) * 10) / 10)), lv: lv.integrated, lb: lb.integrated };
+  };
+
+  /** One-tap finish: originals as-is, or enhance → (tune) → balance → master → 24-bit/48 kHz WAV. */
+  const finishTrack: FinishRunner = async ({ mode, tune }, onStep) => {
+    if (mode === 'original') {
+      onStep('deliver');
+      return engine.exportMix(paramsRef.current, { format: 'wav', depth: 24, kbps: 0, what: 'original' });
+    }
+    let p = paramsRef.current;
+    const apply = (np: SessionParams) => {
+      p = np;
+      engine.setParams(np);
+      setParams(np);
+    };
+    onStep('enhance');
+    if (engine.rawVocalMono) {
+      apply({ ...p, enhance: { ...p.enhance, denoise: true } });
+      await engine.ensurePrepared();
+      const a = await dsp.analyzeVocal(engine.currentVocalSamples()!, SAMPLE_RATE);
+      const { params: np, notes: n } = smartSettings(a, p);
+      apply(np);
+      setNotes((o) => ({ ...o, smart: n }));
+    }
+    if (tune && engine.rawVocalMono) {
+      onStep('tune');
+      const k = await dsp.key(engine.rawVocalMono, SAMPLE_RATE);
+      apply({ ...p, pitch: { ...p.pitch, enabled: true, key: k.key, scale: k.scale, strength: 0.6, speedMs: 80 } });
+      await engine.ensurePrepared();
+    }
+    if (engine.rawVocal && engine.beat) {
+      onStep('balance');
+      const r = await balanceGain(p);
+      if (r) apply({ ...p, vocal: { ...p.vocal, gain: r.gain } });
+    }
+    onStep('master');
+    apply({ ...p, master: { ...p.master, enabled: true, targetLufs: -14, ceiling: -1 } });
+    const { drive } = await engine.optimizeLoudness(p);
+    apply({ ...p, master: { ...p.master, drive } });
+    onStep('deliver');
+    return engine.exportMix(p, { format: 'wav', depth: 24, kbps: 0, what: 'master' });
   };
 
   const toggleRecord = async () => {
@@ -243,19 +302,13 @@ export default function App() {
       }),
     autoBalance: () =>
       guard('Balancing vocal against the beat…', async () => {
-        await engine.ensurePrepared();
-        const p = paramsRef.current;
-        const dry = { ...p, master: { ...p.master, enabled: false } };
-        const [v, b] = await Promise.all([engine.render(dry, 'processed', { stem: 'vocal' }), engine.render(dry, 'processed', { stem: 'beat' })]);
-        const [lv, lb] = await Promise.all([engine.measure(v), engine.measure(b)]);
-        if (!Number.isFinite(lv.integrated) || !Number.isFinite(lb.integrated)) return;
         // A lead vocal typically sits ~1 LU above the instrumental's integrated loudness.
-        const delta = lb.integrated + 1 - lv.integrated;
-        const gain = Math.max(-24, Math.min(12, Math.round((p.vocal.gain + delta) * 10) / 10));
-        upd('vocal', { gain });
+        const r = await balanceGain(paramsRef.current);
+        if (!r) return;
+        upd('vocal', { gain: r.gain });
         setNotes((o) => ({
           ...o,
-          balance: `Vocal ${lv.integrated.toFixed(1)} LUFS vs. beat ${lb.integrated.toFixed(1)} LUFS → vocal fader set to ${gain > 0 ? '+' : ''}${gain} dB.`,
+          balance: `Vocal ${r.lv.toFixed(1)} LUFS vs. beat ${r.lb.toFixed(1)} LUFS → vocal fader set to ${r.gain > 0 ? '+' : ''}${r.gain} dB.`,
         }));
       }),
     detectKey: () =>
@@ -503,6 +556,9 @@ export default function App() {
               ⤓ {mobile ? 'Install' : 'Install app'}
             </button>
           )}
+          <button className="btn finish-btn" onClick={() => setShowFinish(true)} disabled={!hasAudio || !!status.task} title="Enhance, master and deliver a 24-bit / 48 kHz WAV in one step">
+            ✦ {mobile ? 'Finish' : 'Finish track'}
+          </button>
           <button className="btn primary" onClick={() => setShowExport(true)} disabled={!hasAudio}>
             Export
           </button>
@@ -581,6 +637,7 @@ export default function App() {
           </section>
         </>
       )}
+      {showFinish && <FinishTrack status={status} run={finishTrack} onClose={() => setShowFinish(false)} />}
       {showExport && <ExportDialog params={params} status={status} onClose={() => setShowExport(false)} />}
     </div>
   );

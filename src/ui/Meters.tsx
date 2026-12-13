@@ -16,6 +16,22 @@ const peakOf = (a: AnalyserNode) => {
   for (let i = 0; i < b.length; i++) p = Math.max(p, Math.abs(b[i]));
   return p;
 };
+/** Write gain-reduction rows into `el`, creating the DOM once and then only touching values. */
+export function updateGrRows(el: HTMLElement, items: [string, number][]) {
+  if (el.childElementCount !== items.length) {
+    el.innerHTML = items.map(([n]) => `<div class="gr-row"><span>${n}</span><i><b></b></i><em></em></div>`).join('');
+  }
+  items.forEach(([, v], i) => {
+    const row = el.children[i] as HTMLElement;
+    const vv = Math.max(0, v);
+    const txt = vv.toFixed(1);
+    const em = row.lastElementChild as HTMLElement;
+    if (em.textContent === txt) return;
+    em.textContent = txt;
+    (row.querySelector('b') as HTMLElement).style.width = `${Math.min(100, vv * 8)}%`;
+  });
+}
+
 const dbY = (db: number, h: number) => h * (1 - (Math.max(-60, Math.min(0, db)) + 60) / 60);
 
 /** Live output meters: stereo true sample peak with hold + BS.1770 momentary loudness + gain reduction. */
@@ -24,12 +40,18 @@ export function Meters({ horizontal = false }: { horizontal?: boolean }) {
   const lufsRef = useRef<HTMLSpanElement>(null);
   const grRef = useRef<HTMLDivElement>(null);
   const hold = useRef({ l: -90, r: -90, tl: 0, tr: 0, ll: -90, lr: -90 });
+  const frame = useRef(0);
+  const idle = useRef(false);
 
   useRaf(() => {
     const c = ref.current;
     if (!c || !engine.analyserL) return;
     const { ctx, w, h } = fitCanvas(c);
     const playing = engine.status.playing;
+    // stopped: draw the empty meter once, then do nothing until playback starts again
+    if (!playing && idle.current && c.width === Math.round(c.clientWidth * Math.min(2, devicePixelRatio || 1))) return;
+    idle.current = !playing;
+    frame.current++;
     const now = performance.now();
     const H = hold.current;
     const pl = playing ? 20 * Math.log10(peakOf(engine.analyserL) + 1e-9) : -90;
@@ -82,11 +104,12 @@ export function Meters({ horizontal = false }: { horizontal?: boolean }) {
       for (const d of [-3, -6, -12, -24, -48]) ctx.fillRect(0, dbY(d, h), 3, 1);
     }
     // momentary loudness (400 ms)
-    if (lufsRef.current) {
+    if (lufsRef.current && (!playing || frame.current % 6 === 0)) {
       const n = Math.round(engine.ctx.sampleRate * 0.4);
       const ms = playing ? meanSquare(engine.kAnalyserL, n) + meanSquare(engine.kAnalyserR, n) : 0;
       const l = -0.691 + 10 * Math.log10(ms + 1e-12);
-      lufsRef.current.textContent = playing && l > -70 ? l.toFixed(1) : '—';
+      const lt = playing && l > -70 ? l.toFixed(1) : '—';
+      if (lufsRef.current.textContent !== lt) lufsRef.current.textContent = lt;
     }
     if (grRef.current) {
       const g = engine.gr;
@@ -98,12 +121,7 @@ export function Meters({ horizontal = false }: { horizontal?: boolean }) {
         ['Glue', engine.glueReduction()],
         ['Limit', g.limiter],
       ];
-      grRef.current.innerHTML = items
-        .map(([n, v]) => {
-          const vv = playing ? Math.max(0, v) : 0;
-          return `<div class="gr-row"><span>${n}</span><i><b style="width:${Math.min(100, vv * 8)}%"></b></i><em>${vv.toFixed(1)}</em></div>`;
-        })
-        .join('');
+      updateGrRows(grRef.current, items.map(([n, v]) => [n, playing ? v : 0]));
     }
   });
 

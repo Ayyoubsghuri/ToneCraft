@@ -110,6 +110,17 @@ export function trackPitch(x: Float32Array, fs: number, onProgress?: (p: number)
     win.sort((p, q) => p - q);
     sm[f] = f0[f] > 0 ? win[win.length >> 1] || f0[f] : 0;
   }
+  // octave-error repair: a frame an octave away from its local voiced median is folded back
+  for (let f = 0; f < frames; f++) {
+    if (!(sm[f] > 0)) continue;
+    win.length = 0;
+    for (let k = -12; k <= 12; k++) if (sm[f + k] > 0) win.push(sm[f + k]);
+    win.sort((p, q) => p - q);
+    const med = win[win.length >> 1];
+    const r = sm[f] / med;
+    if (r > 1.7 && r < 2.3) sm[f] /= 2;
+    else if (r > 0.43 && r < 0.59) sm[f] *= 2;
+  }
   return { hop: hopD * D, f0: sm };
 }
 
@@ -159,59 +170,128 @@ export function correctionCurve(
   return out;
 }
 
-/** TD-PSOLA resynthesis applying a time-varying pitch ratio. */
+/**
+ * TD-PSOLA resynthesis applying a time-varying pitch ratio.
+ *
+ * - Analysis marks are locked to the real waveform: each next mark is one period after the
+ *   previous one, refined by cross-correlation with the previous cycle, so grains are truly
+ *   pitch-synchronous even when the f0 estimate is slightly off (no phasey "second voice").
+ * - Only voiced segments are resynthesised; everything else (breaths, consonants, silence) is
+ *   the untouched input, joined with short equal-power crossfades.
+ * - At a ratio of 1 the synthesis marks coincide with the analysis marks, so an uncorrected
+ *   note is reconstructed exactly.
+ */
 export function psola(x: Float32Array, fs: number, track: PitchTrack, semis: Float32Array): Float32Array {
   const n = x.length;
   const hop = track.hop;
-  const frameAt = (t: number) => Math.min(track.f0.length - 1, Math.max(0, Math.round(t / hop)));
-  const unvoicedPeriod = Math.round(fs * 0.005);
-  const periodAt = (t: number) => {
-    const f = track.f0[frameAt(t)];
-    return f > 0 ? fs / f : unvoicedPeriod;
+  const F = track.f0.length;
+  const frameAt = (t: number) => Math.min(F - 1, Math.max(0, Math.round(t / hop)));
+  const out = x.slice();
+
+  // voiced segments in samples
+  const segs: [number, number][] = [];
+  for (let i = 0; i < F; ) {
+    if (!(track.f0[i] > 0)) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < F && track.f0[j] > 0) j++;
+    const a = i * hop;
+    const b = Math.min(n, j * hop);
+    // skip segments without any meaningful correction or too short to hold a few periods
+    let maxCorr = 0;
+    for (let k = i; k < j; k++) maxCorr = Math.max(maxCorr, Math.abs(semis[k]));
+    if (b - a > fs * 0.03 && maxCorr > 0.005) segs.push([a, b]);
+    i = j;
+  }
+
+  const periodAt = (t: number) => fs / track.f0[frameAt(t)];
+  const ncc = (p: number, q: number, L: number) => {
+    let xy = 0;
+    let xx = 0;
+    let yy = 0;
+    for (let k = 0; k < L; k++) {
+      const u = x[p + k];
+      const v = x[q + k];
+      xy += u * v;
+      xx += u * u;
+      yy += v * v;
+    }
+    return xy / Math.sqrt(xx * yy + 1e-12);
   };
-  const voicedAt = (t: number) => track.f0[frameAt(t)] > 0;
 
-  // 1) analysis pitch marks, one local period apart. Grains only need to be pitch-synchronous
-  //    (consecutive marks exactly one period apart), not aligned to a waveform feature —
-  //    peak-picking jitters on real voices, so marks follow the (sub-sample accurate) f0 track.
-  const marks: number[] = [];
-  const markPeriod: number[] = [];
-  for (let m = 0; m < n; ) {
-    const T = periodAt(m);
-    marks.push(Math.round(m));
-    markPeriod.push(Math.max(16, Math.min(Math.round(T), Math.round(fs / 50))));
-    m += T;
-  }
+  const fade = Math.round(fs * 0.008);
+  for (const [a, b] of segs) {
+    // ---- analysis marks locked to the waveform
+    const T0 = periodAt(a);
+    let m0 = a;
+    let best = -1;
+    for (let k = a; k < Math.min(b, a + T0); k++) {
+      if (Math.abs(x[k]) > best) {
+        best = Math.abs(x[k]);
+        m0 = k;
+      }
+    }
+    const marks: number[] = [m0];
+    while (true) {
+      const prev = marks[marks.length - 1];
+      const T = periodAt(prev);
+      const guess = Math.round(prev + T);
+      if (guess >= b) break;
+      const L = Math.round(T);
+      const r = Math.max(1, Math.round(T * 0.12));
+      let bestK = guess;
+      let bestC = -Infinity;
+      if (prev - (L >> 1) >= 0 && guess + r + L < n) {
+        for (let k = guess - r; k <= guess + r; k++) {
+          const c = ncc(prev - (L >> 1), k - (L >> 1), L);
+          if (c > bestC) {
+            bestC = c;
+            bestK = k;
+          }
+        }
+      }
+      marks.push(bestC > 0.3 ? bestK : guess);
+    }
+    if (marks.length < 3) continue;
 
-  // 2) synthesis
-  const out = new Float32Array(n);
-  const wsum = new Float32Array(n);
-  let mi = 0; // search pointer into marks
-  let ts = 0;
-  while (ts < n) {
-    while (mi + 1 < marks.length && Math.abs(marks[mi + 1] - ts) <= Math.abs(marks[mi] - ts)) mi++;
-    const ta = marks[mi];
-    const T = markPeriod[mi];
-    const voiced = voicedAt(ta) && voicedAt(ts);
-    const ratio = voiced ? Math.pow(2, semis[frameAt(ts)] / 12) : 1;
-    const centre = voiced ? Math.round(ts) : ta; // unvoiced: copy grains in place (perfect reconstruction)
-    for (let k = -T; k < T; k++) {
-      const si = ta + k;
-      const di = centre + k;
-      if (si < 0 || si >= n || di < 0 || di >= n) continue;
-      const w = 0.5 + 0.5 * Math.cos((Math.PI * k) / T);
-      out[di] += x[si] * w;
-      wsum[di] += w;
+    // ---- synthesis over [a, b)
+    const len = b - a;
+    const acc = new Float32Array(len);
+    const wsum = new Float32Array(len);
+    const addGrain = (src: number, dst: number, left: number, right: number) => {
+      for (let k = -left; k < right; k++) {
+        const si = src + k;
+        const di = dst + k - a;
+        if (si < 0 || si >= n || di < 0 || di >= len) continue;
+        const w = k < 0 ? 0.5 + 0.5 * Math.cos((Math.PI * k) / left) : 0.5 + 0.5 * Math.cos((Math.PI * k) / right);
+        acc[di] += x[si] * w;
+        wsum[di] += w;
+      }
+    };
+    let mi = 0;
+    let ts = marks[0];
+    while (ts < b) {
+      while (mi + 1 < marks.length && Math.abs(marks[mi + 1] - ts) <= Math.abs(marks[mi] - ts)) mi++;
+      const ta = marks[mi];
+      const left = mi > 0 ? ta - marks[mi - 1] : marks[1] - marks[0];
+      const right = mi + 1 < marks.length ? marks[mi + 1] - ta : left;
+      const ratio = Math.pow(2, semis[frameAt(ts)] / 12);
+      addGrain(ta, Math.round(ts), left, right);
+      // next synthesis mark: the local analysis period scaled by the pitch ratio
+      ts += right / ratio;
     }
-    if (voiced) {
-      ts += periodAt(ts) / ratio;
-    } else {
-      // advance to the next analysis mark after the current position
-      while (mi + 1 < marks.length && marks[mi] <= ts) mi++;
-      ts = marks[mi] > ts ? marks[mi] : n;
+    // the ends of the segment (before the first / after the last mark) keep the original
+    for (let i = 0; i < len; i++) acc[i] = wsum[i] > 0.25 ? acc[i] / wsum[i] : x[a + i];
+
+    // ---- crossfade into the untouched signal at both edges
+    for (let i = 0; i < len; i++) {
+      const e = Math.min(i, len - 1 - i);
+      const g = e >= fade ? 1 : Math.sin(((e / fade) * Math.PI) / 2) ** 2;
+      out[a + i] = x[a + i] * (1 - g) + acc[i] * g;
     }
   }
-  for (let i = 0; i < n; i++) out[i] = wsum[i] > 0.15 ? out[i] / wsum[i] : out[i];
   return out;
 }
 

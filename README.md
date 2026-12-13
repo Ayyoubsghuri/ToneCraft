@@ -11,6 +11,18 @@ npm run build     # type-check + production build into dist/
 
 **Deploy to Vercel:** import the repo. `vercel.json` already sets the Vite framework, `npm run build` and `dist/`.
 
+### Finish track (one tap)
+
+**✦ Finish track** in the top bar gives two choices:
+- **Use my originals:** a 24-bit / 48 kHz WAV of the vocal and beat as recorded.
+- **Enhance this track:** runs the real chain in order, then delivers a 24-bit / 48 kHz WAV ready for a distributor.
+  1. Smart Assist (AI noise reduction, EQ, compression, de-essing)
+  2. Optional pitch correction in the detected key
+  3. Loudness-based vocal balance
+  4. Mastering to −14 LUFS / −1 dBTP
+
+It's free and runs on the device.
+
 ### Standalone desktop app (Windows / macOS / Linux)
 
 `electron/main.cjs` wraps the same studio in Electron. The whole app is bundled inside the installer and served from a private `app://` scheme, so it **does not depend on Vercel or any server** and works fully offline.
@@ -53,7 +65,7 @@ Every feature does actual signal processing. Nothing is simulated.
 | EQ (low-cut, body, mud, presence, air) | Native `BiquadFilterNode`s; the curve is drawn with the Web Audio spec formulas | Web Audio |
 | Compression | Native `DynamicsCompressorNode` + make-up gain | Web Audio |
 | De-essing | Split-band de-esser with relative sibilance detection | AudioWorklet |
-| Pitch correction (optional) | YIN pitch tracking (FFT-accelerated) → scale snapping with strength & retune speed → TD-PSOLA resynthesis (keeps formants & timing) | Web Worker |
+| Pitch correction (optional) | YIN pitch tracking (FFT-accelerated, octave-error repair) → scale snapping with strength & retune speed → TD-PSOLA resynthesis with waveform-locked pitch marks; only voiced notes are resynthesised, so breaths and consonants pass through untouched | Web Worker |
 | Key detection | Pitch-class histogram vs. Krumhansl key profiles | Web Worker |
 | Reverb / delay | Convolution reverb (synthetic room IR with frequency-dependent decay); tempo-synced delay with filtered feedback | Web Audio |
 | **Auto-sync** | Weighted GCC-PHAT cross-correlation finds the beat "bleed" inside the phone recording, so alignment is sample-accurate | Web Worker |
